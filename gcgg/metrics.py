@@ -100,7 +100,7 @@ def frechet_distance(mu1, s1, mu2, s2):
     """||mu1 - mu2||^2 + tr(S1 + S2 - 2 (S1 S2)^(1/2)), as in EDM's fid.py."""
     import scipy.linalg
     m = np.square(mu1 - mu2).sum()
-    s, _ = scipy.linalg.sqrtm(np.dot(s1, s2), disp=False)
+    s = scipy.linalg.sqrtm(np.dot(s1, s2))    # same value as EDM's disp=False (deprecated in SciPy 1.18)
     return float(np.real(m + np.trace(s1 + s2 - s * 2)))
 
 
