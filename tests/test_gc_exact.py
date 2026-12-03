@@ -13,7 +13,9 @@ CONFIGS = [("ddim", {}), ("dpmpp2m", {}), ("dpmpp3m", {}),
            ("unipc", {"order": 2, "variant": "bh2"}), ("unipc", {"order": 3, "variant": "bh1"}),
            ("unipc", {"order": 3, "variant": "bh2"}), ("deis", {"order": 1}), ("deis", {"order": 2}),
            ("deis", {"order": 3}), ("ipndm", {"order": 2}), ("ipndm", {"order": 4}), ("heun", {}),
-           ("cab", {"order": 2}), ("cab", {"order": 3}), ("cab", {"order": 3, "gamma": 0.0})]
+           ("cab", {"order": 2}), ("cab", {"order": 3}), ("cab", {"order": 3, "gamma": 0.0}),
+           ("cab", {"order": 2, "flow_start": True}), ("cab", {"order": 3, "flow_start": True}),
+           ("heun", {"flow": True})]
 
 
 def _models():
@@ -42,6 +44,23 @@ def test_gc_lands_on_exact_flow(kind, G, name, opts, N):
     out = solvers.run(name, den, y0, sig, gc=solvers.GC(G, c, final=True), **opts)
     err = float((out - exact).abs().max() / exact.abs().max())
     assert err < 1e-10, (kind, name, opts, N, err)
+
+
+@pytest.mark.parametrize("spec", ["edm", "logsnr"])
+@pytest.mark.parametrize("name,opts", [c for c in CONFIGS if c[0] != "cab"])
+@pytest.mark.parametrize("N", [1, 2, 5])
+def test_gc_exact_on_grids_ending_at_s_min(spec, name, opts, N):
+    """Grids of EDM models (schedules.make(..., end='smin')): every corrected step, the last one included, lands on
+    the exact flow to s_min."""
+    G, mean, cov = random_gaussian(d=10, seed=4)
+    c = mean.to(torch.float64).expand(4, 10)
+    sig = schedules.make(spec, N, {"s_min": 0.002, "s_max": 80.0}, end="smin")
+    assert len(sig) == N + 1 and abs(sig[-1] - 0.002) < 1e-15
+    y0 = c + 80.0 * torch.randn(4, 10, generator=torch.Generator().manual_seed(1), dtype=torch.float64)
+    exact = G.flow(y0, sig[0], sig[-1], c)
+    out = solvers.run(name, lambda y, s: G.denoise(y, s, c), y0, sig, gc=solvers.GC(G, c), **opts)
+    err = float((out - exact).abs().max() / exact.abs().max())
+    assert err < 1e-10, (spec, name, opts, N, err)
 
 
 @pytest.mark.parametrize("name,opts", [("ddim", {}), ("dpmpp2m", {}), ("unipc", {}), ("heun", {}), ("cab", {})])

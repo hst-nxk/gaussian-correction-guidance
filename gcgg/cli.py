@@ -46,6 +46,8 @@ def add_method_args(p, nfe_required=True):
     g.add_argument("--nfe", type=int, required=nfe_required, default=None)
     g.add_argument("--grid", default="", help="schedules.make spec, e.g. edm, logsnr, uniform_t, quad, cab_edm, "
                                               "'hurault:c=0.006,beta=7', list:<json>; default: the model's grid")
+    g.add_argument("--grid-end", default="auto", choices=["auto", "zero", "smin"],
+                   help="end of the grid (schedules.py): auto = the solver's convention (sampling.grid_spec)")
     g.add_argument("--order", type=int, default=0)
     g.add_argument("--variant", default="bh2", choices=["bh1", "bh2"])
     g.add_argument("--gamma", type=float, default=0.9, help="CAB defect-correction weight")
@@ -57,6 +59,8 @@ def add_method_args(p, nfe_required=True):
     g.add_argument("--cas-first-var", type=float, default=0.1,
                    help="CAS fixed variance of the first step (the reference default; 0 = Tweedie estimate there too)")
     g.add_argument("--cas-jvp", default="auto", choices=["auto", "autograd", "fd"])
+    g.add_argument("--final-mean", action="store_true",
+                   help="aDDIM / CAS: plain DDIM (posterior mean) at the last step instead of the paper's update")
     g.add_argument("--arex-scheme", default="ab2", choices=["one", "ab2", "ab3"])
     g.add_argument("--arex-rho", type=float, default=0.2)
     g.add_argument("--arex-rho-from", default="", help="json of select_rho.py: the rho selected for this NFE")
@@ -79,13 +83,28 @@ def add_method_args(p, nfe_required=True):
     h.add_argument("--pag-interval", default="")
 
 
+def set_option(a, name, v):
+    """Set a selectable option from its numeric value (select_rho.py): UniPC's variant is 1 (bh1) or 2 (bh2), boolean
+    options are 0 / 1."""
+    if name == "variant":
+        a.variant = {1: "bh1", 2: "bh2"}[int(round(float(v)))]
+    else:
+        setattr(a, name, float(v))
+
+
 def method_from_args(a):
     if getattr(a, "select_from", ""):
         with open(a.select_from) as f:
             sel = json.load(f)
         if str(a.nfe) not in sel["best"]:
             raise ValueError(f"{a.select_from} has no selection for NFE {a.nfe}")
-        setattr(a, sel["param"], float(sel["best"][str(a.nfe)]))
+        best = sel["best"][str(a.nfe)]
+        params = sel["param"].split(",")
+        best = best if isinstance(best, list) else [best]
+        if len(best) != len(params):
+            raise ValueError(f"{a.select_from}: {len(params)} parameters but {len(best)} values")
+        for name, v in zip(params, best):
+            set_option(a, name, v)
     terms = []
     if a.gg:
         terms.append(Term("gg", a.gg, *parse_interval(a.gg_interval)))
@@ -101,11 +120,14 @@ def method_from_args(a):
     if a.arex_rho_from:
         with open(a.arex_rho_from) as f:
             sel = json.load(f)
+        if str(a.nfe) not in sel["rho"]:
+            raise ValueError(f"{a.arex_rho_from} has no rho for NFE {a.nfe}")
         rho = float(sel["rho"][str(a.nfe)])
     return Method(solver=a.solver, gc=a.gc, gc_final=a.gc_final, nfe=a.nfe, grid=a.grid, order=a.order, variant=a.variant, gamma=a.gamma,
                   eta=a.eta, prior=a.prior, teleport=a.teleport, center=a.center, arex_scheme=a.arex_scheme,
                   arex_rho=rho, arex_center=a.arex_center, addim_xvar=a.addim_xvar, cas_block=a.cas_block,
-                  cas_first_var=a.cas_first_var, cas_jvp=a.cas_jvp, terms=terms)
+                  cas_first_var=a.cas_first_var, cas_jvp=a.cas_jvp, final_mean=bool(a.final_mean), grid_end=a.grid_end,
+                  terms=terms)
 
 
 def load_from_args(a, device):

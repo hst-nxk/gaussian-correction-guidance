@@ -100,13 +100,14 @@ def velocity_from_denoiser(den):
 
 
 def sample(den, y0, sig, sur, scheme="ab2", rho=0.2, center=None, center_mode="fixed", m1=None, alpha=None):
-    """AREX on the VE grid sig (s_0 > ... > s_{N-1} > s_N = 0), one network evaluation per step.
+    """AREX on the VE grid sig (s_0 > ... > s_N >= 0), one network evaluation per step.
 
     den(y, s): guided VE denoiser.  y0: (B, d) state at s_0.  sur: Surrogate.  scheme: 'one' (one-node rule),
-    'ab2', 'ab3'.  center: (B, d) for center_mode 'fixed'; m1 (d,) and alpha for 'alpha'.  Returns y at s = 0."""
+    'ab2', 'ab3'.  center: (B, d) for center_mode 'fixed'; m1 (d,) and alpha for 'alpha'.  Returns y at s_N
+    (s_N = 0 on flow-matching grids, t = 1; s_N = s_min on the EDM grids, see schedules.py)."""
     G = sur.G
     N = len(sig) - 1
-    ts = [1.0 / (1.0 + float(s)) for s in sig]               # ts[-1] = 1
+    ts = [1.0 / (1.0 + float(s)) for s in sig]               # ts[-1] = 1 when s_N = 0
     vel = velocity_from_denoiser(den)
     first_at_grid = center_mode == "alpha"
     us = [ts[i] if (first_at_grid and i == 0) else ts[i] + rho * (ts[i + 1] - ts[i]) for i in range(N)]
@@ -135,7 +136,7 @@ def sample(den, y0, sig, sur, scheme="ab2", rho=0.2, center=None, center_mode="f
                 step = step + W2[i].to(z.dtype) * f012
         z = step
         hist = (hist + [(u, r)])[-2:]
-    return G.inv(z)                                          # x_1 = y at s = 0
+    return G.inv(z) / ts[-1]                                 # y = x / t at s_N (x_1 = y when s_N = 0)
 
 
 @torch.no_grad()

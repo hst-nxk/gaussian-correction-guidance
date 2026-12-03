@@ -19,19 +19,22 @@ P=$PROF/sit
 R=$RUNS/sit256
 OPT=schedules/in256_dpmpp2m
 need $REF stats/in256_latents.pt $P.pt ${P}_rho_ab2.json ${P}_cfg1.5.pt ${P}_cfg1.5_rho_ab2.json ${P}_gg.pt \
-     ${P}_gg_rho_ab2.json ${P}_tele.json ${P}_cas.json ${P}_mg.json ${P}_pag.json ${P}_cfgint.json stats/addim_sit.json
+     ${P}_gg_rho_ab2.json ${P}_tele.json ${P}_cas.json ${P}_mg.json ${P}_pag.json ${P}_cfgint.json stats/addim_sit.json \
+     ${P}_addim.json ${P}_unipc.json
 jobs_begin sit256
 
 for n in $NFES; do
     # without guidance
     for s in $SIT_SOLVERS; do
-        job $REF $R/nog/${s}_nfe$n    $MODEL $ST --solver $s --nfe $n
-        job $REF $R/nog/${s}+gc_nfe$n $MODEL $ST --solver $s --nfe $n --gc
+        X=""; [ $s = unipc ] && X="--select-from ${P}_unipc.json"
+        job $REF $R/nog/${s}_nfe$n    $MODEL $ST --solver $s --nfe $n $X
+        job $REF $R/nog/${s}+gc_nfe$n $MODEL $ST --solver $s --nfe $n --gc $X
     done
     job $REF $R/nog/arex-ab2_nfe$n $MODEL $ST --solver arex --arex-scheme ab2 --nfe $n --profile $P.pt \
         --arex-rho-from ${P}_rho_ab2.json
     job $REF $R/nog/cab_nfe$n   $MODEL $ST --solver cab --nfe $n
-    job $REF $R/nog/addim_nfe$n $MODEL $ST --solver addim --nfe $n --addim-xvar stats/addim_sit.json
+    job $REF $R/nog/addim_nfe$n $MODEL $ST --solver addim --nfe $n --addim-xvar stats/addim_sit.json \
+        --select-from ${P}_addim.json
     job $REF $R/nog/cas_nfe$n   $MODEL $ST --solver cas --nfe $n --select-from ${P}_cas.json
     job $REF $R/nog/tele+dpmpp2m_nfe$n    $MODEL $ST --solver dpmpp2m --nfe $n --select-from ${P}_tele.json
     job $REF $R/nog/tele+dpmpp2m+gc_nfe$n $MODEL $ST --solver dpmpp2m --nfe $n --gc --select-from ${P}_tele.json

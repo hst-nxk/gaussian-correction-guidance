@@ -53,6 +53,9 @@ def main():
     cz = st["mean"].to(torch.float64) @ U                        # data mean in eigen-coordinates
     P = {"ve": a.s_max, "fm": 1 + a.s_max, "vp": math.sqrt(1 + a.s_max ** 2)}[a.prior]
     from scipy.optimize import minimize
+    # comparison grids as the sampler builds them (sampling.grid_spec): on EDM models (ve) N intervals to s_min
+    ref = {"s_min": a.s_min, "s_max": a.s_max, "rho": 7.0}
+    end = "smin" if a.prior == "ve" and a.solver not in ("heun", "cab") else "zero"
     for nfe in [int(v) for v in a.nfes.split(",")]:
         N = solvers.steps_for_nfe(a.solver, nfe)
 
@@ -75,7 +78,8 @@ def main():
         c, beta = math.exp(r.x[0]), math.exp(r.x[1])
         sig = schedules.hurault(N, c, beta, a.s_max)
         out = {"sigmas": sig, "c": c, "beta": beta, "fd": float(r.fun), "solver": a.solver, "nfe": nfe,
-               "fd_edm": fd_of(schedules.edm(N, a.s_min, a.s_max)), "fd_logsnr": fd_of(schedules.logsnr(N, a.s_min, a.s_max)),
+               "fd_edm": fd_of(schedules.make("edm", N, ref, end=end)),
+               "fd_logsnr": fd_of(schedules.make("logsnr", N, ref, end=end)),
                "fd_exact_flow_limit": gaussian_fd(lam, cz, P, torch.sqrt(lam / (lam + a.s_max ** 2)))}
         path = f"{a.out}_nfe{nfe}.json"
         utils.save_json(out, path)

@@ -22,6 +22,8 @@ clone https://github.com/NVlabs/edm2.git                      edm2              
 clone https://github.com/willisma/SiT.git                     SiT                       cbde832a40b153ccc79603412409da9c9b0c568c
 clone https://github.com/atong01/conditional-flow-matching.git conditional-flow-matching 1.0.4
 clone https://github.com/thu-ml/DPM-Solver-v3.git              DPM-Solver-v3             b615d707e9df512d309c4e59ce228283a608eb8b
+# official baseline code, used only by tests/test_official.py (equivalence of our ports)
+clone https://github.com/Anuska-Roy/CAB.git                    CAB                       941180a3fa257aa3bc8bbb9096125fa488006e5d
 
 EMS=third_party/DPM-Solver-v3/codebases/edm/statistics/edm-cifar10-32x32-uncond-vp
 if [ ! -d "$EMS/0.002_80.0_1200_1024" ]; then

@@ -2,8 +2,9 @@
 # Ablations of Appendix H on CIFAR-10 (EDM uncond-VP; class-conditional Gaussian on cond-VP) and, if prepared,
 # the covariance model on ImageNet-64.  ANFES="5 10" (default) sets the NFE budgets.
 #   covariance model of GC (isotropic, diagonal, DCT, low-rank k in {64, 256, 1024}, full), number of fitting
-#   images, Gaussian start, GG weight and interval, GC with stochastic DDIM, correction of the final step,
-#   logSNR time steps, class-conditional vs unconditional Gaussian.
+#   images, Gaussian start, GG weight and interval, GC with stochastic DDIM, the end of the grid (EDM's final
+#   step to s = 0, with and without its correction, against N intervals to s_min), rho = 7 time steps for the
+#   solvers that default to logSNR, class-conditional vs unconditional Gaussian.
 source "$(dirname "$0")/lib.sh"
 ANFES=${ANFES:-"5 10"}
 REF=refs/cifar10.pt
@@ -38,13 +39,17 @@ for n in $ANFES; do
         job $REF $R/sde/ddim_eta${eta}_nfe$n    $MODEL $ST --solver ddim_eta --eta $eta --nfe $n
         job $REF $R/sde/ddim_eta${eta}+gc_nfe$n $MODEL $ST --solver ddim_eta --eta $eta --nfe $n --gc
     done
-    for s in dpmpp2m unipc heun; do
-        job $REF $R/gc-final/${s}+gcF_nfe$n $MODEL $ST --solver $s --nfe $n --gc --gc-final
-    done
     for s in dpmpp2m unipc; do
-        job $REF $R/grid-logsnr/${s}_nfe$n    $MODEL $ST --solver $s --nfe $n --grid logsnr
-        job $REF $R/grid-logsnr/${s}+gc_nfe$n $MODEL $ST --solver $s --nfe $n --gc --grid logsnr
+        # grid ending at 0 (EDM's sampler: the last evaluation at s_min, then a step to 0), with and without GC on it
+        job $REF $R/end-zero/${s}_nfe$n     $MODEL $ST --solver $s --nfe $n --grid-end zero
+        job $REF $R/end-zero/${s}+gc_nfe$n  $MODEL $ST --solver $s --nfe $n --gc --grid-end zero
+        job $REF $R/end-zero/${s}+gcF_nfe$n $MODEL $ST --solver $s --nfe $n --gc --gc-final --grid-end zero
+        # EDM's rho = 7 polynomial instead of their default logSNR grid
+        job $REF $R/grid-edm/${s}_nfe$n    $MODEL $ST --solver $s --nfe $n --grid edm
+        job $REF $R/grid-edm/${s}+gc_nfe$n $MODEL $ST --solver $s --nfe $n --gc --grid edm
     done
+    hn=$((n - 1 + n % 2))     # odd budget: Heun's grid ends with EDM's Euler step to 0
+    job $REF $R/gc-final/heun+gcF_nfe$hn $MODEL $ST --solver heun --nfe $hn --gc --gc-final
 done
 
 # class-conditional model: the class-conditional Gaussian (class means, within-class covariance) vs the unconditional

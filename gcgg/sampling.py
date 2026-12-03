@@ -35,6 +35,9 @@ class Method:
     cas_block: int = 8                # CAS: ConvDCT block size
     cas_first_var: float = 0.1        # CAS: fixed variance of the first step (reference default; 0 = off)
     cas_jvp: str = "auto"             # CAS: autograd (torch.func.jvp) | fd (one-sided finite difference) | auto
+    grid_end: str = "auto"            # auto (grid_spec) | zero | smin (ablation of the convention, EDM grids)
+    final_mean: bool = False          # aDDIM / CAS: the last step uses the posterior mean D (plain DDIM) instead of
+                                      # the inflated / sampled update of the paper (held-out choice, see solvers.py)
     terms: list = field(default_factory=list)   # guidance.Term list
 
     def tag(self):
@@ -51,6 +54,8 @@ class Method:
             t += f"-eta{self.eta:g}"
         if self.solver == "cas":
             t += f"-b{self.cas_block}-v{self.cas_first_var:g}"
+        if self.solver in ("addim", "cas") and self.final_mean:
+            t += "-fmean"
         if self.gc:
             t += "+gcF" if self.gc_final else "+gc"
         for term in self.terms:
@@ -63,20 +68,50 @@ class Method:
             t += f"+tele{self.teleport:g}"
         if self.grid:
             t += "+" + self.grid.replace(":", "_").replace(",", "_").replace("=", "")[:40]
+        if self.grid_end != "auto":
+            t += f"+end-{self.grid_end}"
         return t + f"_nfe{self.nfe}"
 
 
+# Variance-exploding (EDM / EDM2) models: the grid each solver is run on when --grid is not given, as in the authors'
+# code and published EDM results.  DPM-Solver++ and UniPC: uniform logSNR (DPM-Solver-v3, Table 1, and Zhou et al.
+# 2024 for both); the others: EDM's rho = 7 polynomial.  Every solver except Heun and CAB integrates N intervals from
+# s_max to s_min and returns y(s_min) (no denoising step; schedules.py, end='smin').  Heun as in the Heun baseline of
+# the DPM-Solver-v3 code (codebases/edm/samplers/heun.py), which produced its published EDM numbers: an even budget
+# of 2N NFE is N Heun steps to s_min; an odd budget 2N + 1 adds EDM's final Euler step to 0 (EDM's own sampler).
+# CAB keeps its official grid (cab_edm, ends at 0).  Flow-matching and DDPM models use their own grid, which ends at
+# s = 0 (t = 1).
+VE_GRID = {"dpmpp2m": "logsnr", "dpmpp3m": "logsnr", "unipc": "logsnr"}
+ZERO_END = ("cab",)
+
+
+def grid_spec(model, method):
+    """(spec, end) of the grid of this method on this model."""
+    if model.prior == "ve" and model.default_grid == "edm":
+        spec = method.grid or VE_GRID.get(method.solver, "edm")
+        kind = spec.partition(":")[0]
+        end = "smin" if kind in ("edm", "logsnr") and method.solver not in ZERO_END else "zero"
+        if method.solver == "heun" and method.nfe % 2 == 1:
+            end = "zero"
+        if method.grid_end != "auto":
+            end = method.grid_end
+        return spec, end
+    return method.grid or model.default_grid, "zero"
+
+
 def build_grid(model, method):
+    spec, end = grid_spec(model, method)
     N = method.nfe if method.solver == "arex" else solvers.steps_for_nfe(method.solver, method.nfe)
+    if method.solver == "heun" and end == "smin":
+        N = method.nfe // 2                                  # N full Heun steps, 2N NFE
     defaults = dict(model.grid_defaults)
     if method.teleport:
         defaults["s_max"] = float(method.teleport)
         defaults["t_min"] = 1.0 / (1.0 + float(method.teleport))
-    spec = method.grid or model.default_grid
     if method.teleport and spec.partition(":")[0] not in ("edm", "logsnr", "uniform_t", "cab_edm", "hurault"):
         raise ValueError(f"teleportation needs a grid that starts at s_max (edm, logsnr, uniform_t, cab_edm, "
                          f"hurault), not '{spec}'")
-    return schedules.make(spec, N, defaults, abar=getattr(model, "abar", None))
+    return schedules.make(spec, N, defaults, abar=getattr(model, "abar", None), end=end)
 
 
 def make_labels(model, seeds, rnd, mode="balanced"):
@@ -212,8 +247,13 @@ class Sampler:
                 opts["variant"] = m.variant
             if m.solver == "cab":
                 opts["gamma"] = m.gamma
+                opts["flow_start"] = model.prior == "fm"     # official CAB scheduler for flow models
             if m.solver == "addim" and self.xvar is not None:
                 opts["xvar"] = self.xvar
+            if m.solver in ("addim", "cas"):
+                opts["final_mean"] = bool(m.final_mean)
+            if m.solver == "heun":
+                opts["flow"] = model.prior == "fm"           # Heun in flow time t on the velocity (TorchCFM, SiT)
             if m.solver in ("ge", "ge2m"):
                 opts.update(gauss=self.G, center=centers)
             if m.solver in ("ddim_eta", "cas"):

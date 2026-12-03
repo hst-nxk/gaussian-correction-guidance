@@ -18,19 +18,22 @@ for M in uvp otcfm; do
     esac
     P=$PROF/cifar10_$M
     R=$RUNS/cifar10/$M
+    need ${P}_unipc.json ${P}_addim.json
     need $P.pt ${P}_rho_ab2.json ${P}_rho_ab3.json ${P}_gg.pt ${P}_gg_rho_ab2.json ${P}_tele.json ${P}_cas.json \
          ${P}_mg.json stats/addim_cifar10_$M.json
     for n in $NFES; do
         for s in ddim dpmpp2m dpmpp3m unipc deis ipndm heun; do
-            job $REF $R/${s}_nfe$n    $MODEL $ST --solver $s --nfe $n
-            job $REF $R/${s}+gc_nfe$n $MODEL $ST --solver $s --nfe $n --gc
+            X=""; [ $s = unipc ] && X="--select-from ${P}_unipc.json"
+            job $REF $R/${s}_nfe$n    $MODEL $ST --solver $s --nfe $n $X
+            job $REF $R/${s}+gc_nfe$n $MODEL $ST --solver $s --nfe $n --gc $X
         done
         for sc in ab2 ab3; do
             job $REF $R/arex-${sc}_nfe$n $MODEL $ST --solver arex --arex-scheme $sc --nfe $n --profile $P.pt \
                 --arex-rho-from ${P}_rho_$sc.json
         done
         job $REF $R/cab_nfe$n   $MODEL $ST --solver cab --nfe $n $CAB
-        job $REF $R/addim_nfe$n $MODEL $ST --solver addim --nfe $n --addim-xvar stats/addim_cifar10_$M.json
+        job $REF $R/addim_nfe$n $MODEL $ST --solver addim --nfe $n --addim-xvar stats/addim_cifar10_$M.json \
+            --select-from ${P}_addim.json
         job $REF $R/cas_nfe$n   $MODEL $ST --solver cas --nfe $n --select-from ${P}_cas.json
         job $REF $R/tele+dpmpp2m_nfe$n    $MODEL $ST --solver dpmpp2m --nfe $n --select-from ${P}_tele.json
         job $REF $R/tele+dpmpp2m+gc_nfe$n $MODEL $ST --solver dpmpp2m --nfe $n --gc --select-from ${P}_tele.json
@@ -38,7 +41,7 @@ for M in uvp otcfm; do
         job $REF $R/opt+dpmpp2m+gc_nfe$n  $MODEL $ST --solver dpmpp2m --nfe $n --gc --grid list:${OPT}_nfe$n.json
         job $REF $R/dpmpp2m+gg_nfe$n      $MODEL $ST --solver dpmpp2m --nfe $n $GG
         job $REF $R/dpmpp2m+gc+gg_nfe$n   $MODEL $ST --solver dpmpp2m --nfe $n --gc $GG
-        job $REF $R/unipc+gc+gg_nfe$n     $MODEL $ST --solver unipc --nfe $n --gc $GG
+        job $REF $R/unipc+gc+gg_nfe$n     $MODEL $ST --solver unipc --nfe $n --gc $GG --select-from ${P}_unipc.json
         job $REF $R/arex-ab2+gg_nfe$n     $MODEL $ST --solver arex --arex-scheme ab2 --nfe $n $GG \
             --profile ${P}_gg.pt --arex-rho-from ${P}_gg_rho_ab2.json
         job $REF $R/dpmpp2m+gc+mg_nfe$n   $MODEL $ST --solver dpmpp2m --nfe $n --gc $MGI --select-from ${P}_mg.json
@@ -50,11 +53,12 @@ M=cvp
 MODEL="--model edm-cifar10-cond-vp"
 P=$PROF/cifar10_$M
 R=$RUNS/cifar10/$M
-need $P.pt ${P}_rho_ab2.json ${P}_gg.pt ${P}_gg_rho_ab2.json ${P}_mg.json
+need $P.pt ${P}_rho_ab2.json ${P}_gg.pt ${P}_gg_rho_ab2.json ${P}_mg.json ${P}_unipc.json
 for n in $NFES; do
     for s in dpmpp2m unipc heun; do
-        job $REF $R/${s}_nfe$n    $MODEL $ST --solver $s --nfe $n
-        job $REF $R/${s}+gc_nfe$n $MODEL $ST --solver $s --nfe $n --gc
+        X=""; [ $s = unipc ] && X="--select-from ${P}_unipc.json"
+        job $REF $R/${s}_nfe$n    $MODEL $ST --solver $s --nfe $n $X
+        job $REF $R/${s}+gc_nfe$n $MODEL $ST --solver $s --nfe $n --gc $X
     done
     job $REF $R/arex-ab2_nfe$n      $MODEL $ST --solver arex --arex-scheme ab2 --nfe $n --profile $P.pt \
         --arex-rho-from ${P}_rho_ab2.json

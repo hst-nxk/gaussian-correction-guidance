@@ -49,15 +49,19 @@ for M in uvp cvp otcfm; do
     # mean-guidance weight on the held-out seeds
     raw "[ -f ${P}_mg.json ] || $SEL $MODEL --solver dpmpp2m --gc --mg-interval 0.1,0.7 --param mg" \
         "--values 0.05,0.1,0.2,0.4 --out ${P}_mg.json"
+    # UniPC variant (B(h) = h or e^h - 1) per NFE: DPM-Solver-v3 reports the better of the two; here on held-out seeds
+    raw "[ -f ${P}_unipc.json ] || $SEL $MODEL --solver unipc --param variant --values 1,2 --out ${P}_unipc.json"
     if [ $M = cvp ]; then
         continue
     fi
-    # unconditional models: aDDIM x_var(s) calibrated on training images; held-out selection of the
-    # teleportation level and the CAS first-step variance
-    raw "[ -f stats/addim_cifar10_$M.json ] || python scripts/calibrate_addim.py $MODEL --data cifar10:$DATA" \
-        "--out stats/addim_cifar10_$M.json"
+    # unconditional models: aDDIM x_var(s) calibrated on training images, then whether its last step is plain DDIM;
+    # held-out selection of the teleportation level, and of the CAS first-step variance and last step
+    raw "( [ -f stats/addim_cifar10_$M.json ] || python scripts/calibrate_addim.py $MODEL --data cifar10:$DATA" \
+        "--out stats/addim_cifar10_$M.json ) && ( [ -f ${P}_addim.json ] || $SEL $MODEL --solver addim" \
+        "--addim-xvar stats/addim_cifar10_$M.json --param final_mean --values 0,1 --out ${P}_addim.json )"
     raw "[ -f ${P}_tele.json ] || $SEL $MODEL --solver dpmpp2m --param teleport --values 2,5,10,20,40" \
         "--out ${P}_tele.json"
-    raw "[ -f ${P}_cas.json ] || $SEL $MODEL --solver cas --param cas_first_var --values 0,0.1 --out ${P}_cas.json"
+    raw "[ -f ${P}_cas.json ] || $SEL $MODEL --solver cas --param cas_first_var,final_mean" \
+        "--values '0,0.1;0,1' --out ${P}_cas.json"
 done
 jobs_run

@@ -25,7 +25,9 @@ Solvers (NFE = number of steps N unless noted):
                              order p (official implementation's coefficients)
   deis                       DEIS rho-AB (Zhang & Chen): Adams-Bashforth on eps in s with exact Lagrange weights
   ipndm                      improved PNDM: fixed Adams-Bashforth coefficients on eps in s (max order 4)
-  heun                       EDM's deterministic Heun (Karras et al., Alg. 1); 2N - 1 NFE
+  heun                       EDM's deterministic Heun (Karras et al., Alg. 1); 2N - 1 NFE on a grid ending at 0,
+                             2N NFE on a grid ending at s_min (no Euler step).  flow=True (flow-matching
+                             models): the trapezoidal rule in flow time t on the velocity, as TorchCFM / SiT
   cab                        CAB-2 / CAB-3 (Roy & Nair): AB in s plus gamma * h * (eps - linear extrapolation)
   addim                      adjusted DDIM (Heek et al.): inflates the eps term to the posterior-variance norm (no GC)
   ge, ge2m                   Gaussian exponential integrator (paper App. B.2; unprofiled VE analogue of AREX)
@@ -123,12 +125,13 @@ def lagrange_integrals(nodes, a, b):
 
 
 def _lower_order(order, k, N, nhist):
-    """Order used at step k of N (diffusers convention): warm-up from the available history, and at most 2 at the
-    second-to-last step when N < 15.  The step to s = 0 is first order (handled by the callers)."""
-    p = min(order, nhist)
-    if k == N - 2 and N < 15:
-        p = min(p, 2)
-    return p
+    """Order of DPM-Solver++ at step k of N: warm-up from the available history and lower_order_final as in the
+    DPM-Solver++ baseline of the DPM-Solver-v3 code (codebases/edm/samplers/dpm_solver.py, which produced the
+    published EDM numbers: step_order = min(order, steps + 1 - step) at every number of steps; the original
+    dpm_solver_pytorch.py restricts this to steps < 10): first order at the last step, at most 2 at the
+    second-to-last.  A step to s = 0 is first order in any case (handled by the caller).  UniPC: the same rule
+    (uni_pc.py)."""
+    return min(order, nhist, N - k)
 
 
 # ============================================================================================= solvers
@@ -299,7 +302,11 @@ def ipndm(den, y, sig, gc=None, order=4, **_):
     return y
 
 
-def heun(den, y, sig, gc=None, **_):
+def heun(den, y, sig, gc=None, flow=False, **_):
+    """EDM's Heun: Euler predictor and trapezoidal corrector on dy/ds = eps, the last step to s = 0 Euler only.
+    flow=True: the trapezoidal rule on dx/dt = v in flow-matching time (x = t y, t = 1 / (1 + s),
+    v = (x - eps) / t), i.e. x'' = x + dt/2 (v(x, t) + v(x', t')) with the Euler predictor x' (identical to the Euler
+    step in s); in y it reads y'' = y + dt/(2 t') (1/t' - 2/t) eps - dt/(2 t'^2) eps'."""
     N = len(sig) - 1
     for k in range(N):
         s, sn = sig[k], sig[k + 1]
@@ -312,23 +319,48 @@ def heun(den, y, sig, gc=None, **_):
             y = y1
             continue
         e1 = _eps(y1, den(y1, sn), sn)
-        y = Combo().add(1.0, y, "y", s).add(0.5 * h, e, "eps", s).add(0.5 * h, e1, "eps", sn).done(gc, sn)
+        if flow:
+            t, tn = 1.0 / (1.0 + s), 1.0 / (1.0 + sn)
+            dt = tn - t
+            c0, c1 = dt / (2 * tn) * (1.0 / tn - 2.0 / t), -dt / (2 * tn * tn)
+        else:
+            c0, c1 = 0.5 * h, 0.5 * h
+        y = Combo().add(1.0, y, "y", s).add(c0, e, "eps", s).add(c1, e1, "eps", sn).done(gc, sn)
     return y
 
 
-def cab(den, y, sig, gc=None, order=2, gamma=0.9, **_):
-    """CAB-p following the official EDM implementation (generate_cab.py): Euler at the first step, AB2 at the
-    second, then AB_p in s plus gamma * h * (eps_k - eps_ext), eps_ext = (1 + r') eps_{k-1} - r' eps_{k-2},
-    r' = h_{k-1} / h_{k-2}.  The AB weights are exact Lagrange integrals (identical to the closed forms of the
-    paper's Algorithm 1)."""
+def cab(den, y, sig, gc=None, order=2, gamma=0.9, flow_start=False, **_):
+    """CAB-p following the official implementation (github.com/Anuska-Roy/CAB @ 941180a).  EDM (generate_cab.py):
+    Euler at the first step, AB2 at the second, then AB_p in s plus gamma * h * (eps_k - eps_ext),
+    eps_ext = (1 + r') eps_{k-1} - r' eps_{k-2}, r' = h_{k-1} / h_{k-2}.  The AB weights are exact Lagrange
+    integrals (identical to the closed forms of the official code).  flow_start=True (flow-matching models, as the
+    official scheduling_cab.py with prediction_type='flow_prediction'): the first two steps are taken on the velocity
+    in sigma = 1 - t = s / (1 + s) instead, Euler and then AB2 with the fixed weights 3/2, -1/2; from the third step
+    on, CAB runs in lambda = sigma / alpha = s on eps, as above."""
     N = len(sig) - 1
     hist = []                                                # (s, eps)
+    y_prev = None
     for k in range(N):
         s, sn = sig[k], sig[k + 1]
         h = sn - s
+        y_cur = y
         hist = (hist + [(s, _eps(y, den(y, s), s))])[-3:]
         if gc is not None:
             gc.anchor(y, s)
+        if flow_start and k < 2:
+            # x = alpha y, alpha = 1 - sigma = 1 / (1 + s); v = eps - D = (1 + s) eps - y; x' = x + dsig * v_mix
+            a, an = 1.0 / (1.0 + s), 1.0 / (1.0 + sn)
+            ds = sn / (1.0 + sn) - s / (1.0 + s)
+            w = [1.0] if k == 0 else [1.5, -0.5]
+            e0 = hist[-1][1]
+            cb = Combo().add((a - w[0] * ds) / an, y, "y", s).add(w[0] * ds * (1.0 + s) / an, e0, "eps", s)
+            if k == 1:
+                sp, ep = hist[-2]
+                cb.add(w[1] * ds * (1.0 + sp) / an, ep, "eps", sp).add(-w[1] * ds / an, y_prev, "y", sp)
+            y_prev = y_cur
+            y = cb.done(gc, sn)
+            continue
+        y_prev = y_cur
         cb = Combo().add(1.0, y, "y", s)
         p = 1 if k == 0 else (2 if k == 1 else order)
         C = lagrange_integrals([hist[-1 - j][0] for j in range(p)], s, sn)
@@ -342,11 +374,14 @@ def cab(den, y, sig, gc=None, order=2, gamma=0.9, **_):
     return y
 
 
-def addim(den, y, sig, gc=None, xvar=None, **_):
+def addim(den, y, sig, gc=None, xvar=None, final_mean=False, **_):
     """Adjusted DDIM (Heek et al. 2024, Alg. 3) in VE form:
          y' = D + sqrt(s'^2 + d (1 - s'/s)^2 xvar(s) / ||eps||^2) eps,   eps = (y - D) / s
     xvar(s): per-dimension posterior variance of x given y (analytic: 0.1 v s^2 / (v + s^2) with v = 0.5;
-    or eta * measured MSE of the denoiser, see scripts/calibrate.py).  The final step to s = 0 is included."""
+    or eta * measured MSE of the denoiser, see scripts/calibrate_addim.py).  As in Alg. 3 the update is applied at
+    every step, the last one included, so the output keeps a residual of norm sqrt(d xvar(s_{N-1})): negligible
+    with the hundreds of steps of the paper, not with 5 - 20.  final_mean=True: the last step is plain DDIM (an
+    option of ours, chosen on held-out seeds like the other baselines' parameters)."""
     if gc is not None:
         raise ValueError("aDDIM is a baseline; GC is not defined for it")
     if xvar is None:
@@ -357,6 +392,9 @@ def addim(den, y, sig, gc=None, xvar=None, **_):
         s, sn = sig[k], sig[k + 1]
         D = den(y, s)
         e = _eps(y, D, s)
+        if final_mean and k == N - 1:
+            y = D + sn * e
+            break
         zvar = (1.0 - sn / s) ** 2 * float(xvar(s))
         nrm2 = (e * e).sum(1, keepdim=True).clamp_min(1e-20)
         y = D + torch.sqrt(sn * sn + d * zvar / nrm2) * e
@@ -420,7 +458,8 @@ def ddim_eta(den, y, sig, gc=None, eta=1.0, noise=None, **_):
     return y
 
 
-def cas(den, y, sig, gc=None, jvp=None, noise=None, shape=None, block=8, first_step_var=0.1, var_cap=1e4, **_):
+def cas(den, y, sig, gc=None, jvp=None, noise=None, shape=None, block=8, first_step_var=0.1, var_cap=1e4,
+        final_mean=False, **_):
     """Covariance-aware sampling (Schioppa et al., 2026, App. C) in VE form.  Each step is the DDIM update with the
     data prediction replaced by a sample of N(D, C), C = Cov[x | y] = s^2 dD/dy (Tweedie):
 
@@ -429,7 +468,10 @@ def cas(den, y, sig, gc=None, jvp=None, noise=None, shape=None, block=8, first_s
     where C eps is one Jacobian-vector product of the denoiser and fourier_scale shapes the probe to the variances
     estimated per ConvDCT frequency (convdct.py).  first_step_var > 0: the first step uses x = D + sqrt(v) eps (the
     fixed first-step variance of the reference code, default 0.1: at the largest noise level s^2 dD/dy amplifies the
-    network's Jacobian error by s^2).  The final step returns the sampled x.  Two evaluations per
+    network's Jacobian error by s^2).  As in the reference code the last step also uses the sampled x, so the output
+    keeps a posterior sample at s_{N-1} (exact for the true posterior, a residual noise for its Gaussian
+    approximation at 5 - 20 NFE); final_mean=True uses x = D there (one evaluation, no JVP; an option of ours,
+    chosen on held-out seeds).  Two evaluations per
     step (the JVP counts as one, as in the paper).  jvp(y, s, v) -> (D, dD/dy v); noise(k, j) -> (B, d) noise."""
     if gc is not None:
         raise ValueError("CAS is a baseline; GC is not defined for it")
@@ -440,7 +482,9 @@ def cas(den, y, sig, gc=None, jvp=None, noise=None, shape=None, block=8, first_s
     for k in range(N):
         s, sn = sig[k], sig[k + 1]
         e = noise(k, 0).to(y.dtype)
-        if k == 0 and first_step_var > 0:
+        if final_mean and k == N - 1:
+            x = den(y, s)
+        elif k == 0 and first_step_var > 0:
             x = den(y, s) + math.sqrt(first_step_var) * e
         else:
             D, Jv = jvp(y, s, (s * s) * e)

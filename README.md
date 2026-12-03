@@ -58,7 +58,9 @@ after an interruption. Logs are in `logs/`, runs in `runs/<study>/`, tables in `
 export IMAGENET=/data/imagenet/train
 # 1) pipeline check (NFE 5 and 10, one seed set of 10k samples, 2.5k held-out samples): a few GPU-hours
 QUICK=1 bash protocol/00_prepare_cifar10.sh && QUICK=1 bash protocol/10_cifar10.sh
-# 2) full study
+# 2) our ports against published numbers (EDM CIFAR-10, 50k samples; about 4 GPU-hours)
+bash protocol/05_reproduce_cifar10.sh    # -> results/reproduce_cifar10_vs_published_full.md
+# 3) full study
 bash protocol/00_prepare_cifar10.sh      # Gaussian fits, references, aDDIM calibration, AREX profiles, selections
 bash protocol/10_cifar10.sh              # CIFAR-10 main tables
 bash protocol/50_ablations.sh            # ablations (CIFAR-10; ImageNet-64 covariance model if prepared)
@@ -85,9 +87,9 @@ trade coverage for time.
 | ImageNet-64 | EDM2-S (FID preset), EDM2-S + XS autoguidance (FID preset) | class means, within-class full covariance (d = 12288) |
 | ImageNet-256 | SiT-XL/2 on SD-VAE latents, without guidance and with CFG 1.5 | class means, within-class full covariance (d = 4096) |
 
-* **Solvers** with and without GC: DDIM, DPM-Solver++(2M), (3M), UniPC (bh2, order 3), DEIS (order 3),
-  iPNDM (order 4), EDM Heun, at 4, 5, 6, 8, 10, 15, 20 NFE, on each model's default time steps
-  (EDM rho = 7 from 80 to 0.002; uniform in t from 1e-3 for flow models).
+* **Solvers** with and without GC: DDIM, DPM-Solver++(2M), (3M), UniPC (order 3, bh1 or bh2 selected on held-out
+  seeds), DEIS (order 3), iPNDM (order 4), Heun, at 4, 5, 6, 8, 10, 15, 20 NFE, on the time steps of their
+  authors' EDM experiments (see "Time steps" below; uniform in t from 1e-3 for flow models).
 * **Baselines**: AREX-AB2/AB3 with the residual profile and rho selected on held-out seeds (AREX-C with CFG), CAB,
   DPM-Solver-v3 (official code and statistics, EDM uncond-VP), aDDIM (calibrated x_var), covariance-aware sampling
   (CAS), analytical teleportation (level selected on held-out seeds), Gaussian-optimised time steps.
@@ -96,7 +98,8 @@ trade coverage for time.
   selected on held-out seeds; GG keeps the fixed setting, so the comparison is conservative for GG.
 * **Ablations**: covariance model (isotropic, diagonal, DCT, low-rank k in {64, 256, 1024}, full), number of
   fitting images (500, 2000, 10000, 50000 with flips), Gaussian start, GG weight and interval, GC with stochastic
-  DDIM, correction of the final step, logSNR time steps, class-conditional vs unconditional Gaussian; GMMs.
+  DDIM, the end of the grid (a final step to 0, with and without its correction), rho = 7 instead of logSNR time
+  steps, class-conditional vs unconditional Gaussian; GMMs.
 * **Metrics**: FID (50k samples), FD_DINOv2, Inception score, precision and recall (k = 3), NFE, network forward
   passes and wall-clock time per sample (network vs solver overhead).
 * **Not implemented**: SAG (self-attention guidance).
@@ -122,26 +125,50 @@ python scripts/collect_results.py runs/full/cifar10 --csv results/cifar10.csv
 
 * **Coordinates.** Every model is used through its denoiser in variance-exploding coordinates,
   `D(y, s) ~ E[x | x + s eps = y]`. Flow models use `x_t = t y`, `t = 1/(1+s)`; VP models use `x = sqrt(abar) y`.
-* **Final step.** As in Algorithm 1, GC corrects every step down to the last positive noise level and the
-  output is the denoiser at that level (the step to `s = 0` is not corrected). `--gc-final` also corrects it
+* **Time steps** (`sampling.grid_spec`, `schedules.py`). On EDM / EDM2 models every solver runs as in the code
+  behind its published EDM numbers: N intervals from 80 to 0.002 and the output is `y(0.002)`, with no extra
+  denoising step (`end = smin`; the official DPM-Solver, UniPC and DPM-Solver-v3 samplers with
+  `denoise_to_zero=False`). DPM-Solver++ and UniPC use uniform logSNR steps, the other solvers EDM's rho = 7.
+  Heun follows the Heun baseline of the DPM-Solver-v3 code: an even budget 2N is N Heun steps to 0.002, an odd
+  budget 2N + 1 adds EDM's Euler step to 0. CAB keeps its official grid. Flow-matching models use uniform t from
+  1e-3 to 1 (the step to t = 1 is part of the solver). lower_order_final as in those codes: first order at the last
+  step, at most second order at the second-to-last. `--grid-end zero` restores the older convention (the last
+  evaluation at 0.002, then a first-order step to 0), which wastes one evaluation (ablation).
+* **Final step and GC.** GC corrects every step whose target noise level is positive, so on EDM grids every step;
+  a step to `s = 0` (flow models, Heun at odd NFE) is not corrected, as in Algorithm 1, unless `--gc-final`
   (ablation). With the Wiener denoiser every solver with GC reproduces the exact Gaussian flow
-  (`tests/test_gc_exact.py`, all solvers and covariance models, to 1e-10).
+  (`tests/test_gc_exact.py`, all solvers, covariance models and grid ends, to 1e-10).
 * **Seeds.** Sample `i` uses seed `i` for its initial noise (and label `i mod K` for class-conditional models),
   so all methods share the noise. Parameter selection uses seeds from 1,000,000; AREX profiles from 23,000,000.
 * **NFE.** One NFE is one call of the (guided) denoiser: CFG, autoguidance and PAG need two network passes per
-  NFE (recorded as forward passes per sample). Heun uses `2N - 1` NFE for `N` steps. CAS uses two NFE per step
-  (the denoiser and one Jacobian-vector product, as counted by its authors).
+  NFE (recorded as forward passes per sample). Heun uses `2N` NFE for `N` steps to 0.002 and `2N - 1` when its
+  grid ends at 0. CAS uses two NFE per step (the denoiser and one Jacobian-vector product, as counted by its
+  authors; the JVP is not a forward pass, so its forward count is lower).
+* **Heun on flow-matching models** is the trapezoidal rule in flow time on the velocity (TorchCFM, SiT), not
+  EDM's rule in s, which weights the second evaluation by t / t' and degenerates on the step from t = 0.001.
 * **AREX** follows the official code (surrogate, residual profile on 50 Euler steps with 2048 samples, AB2/AB3
   quadrature, extrapolated profile, AREX-C calibration); `tests/test_equivalence.py` checks it against a copy of
   the official functions.
 * **DPM-Solver-v3** runs the official sampler and statistics (`scripts/run_dpmv3.py`); **CAB** follows the
-  official EDM implementation (Euler, AB2, then AB-p with the defect correction; `cab_edm` time steps).
-* **aDDIM** uses `x_var(s)` calibrated on training images (`scripts/calibrate_addim.py`, eta = 0.75).
+  official code (github.com/Anuska-Roy/CAB @ 941180a): for EDM `generate_cab.py` (Euler, AB2, then AB-p with the
+  defect correction; `cab_edm` time steps), for flow-matching models `scheduling_cab.py` (the first two steps on the
+  velocity in sigma = 1 - t, Euler then AB2 with weights 3/2, -1/2; then CAB on eps in lambda = s).
+  `tests/test_official.py` runs both official functions against ours, and runs the DPM-Solver++, UniPC and Heun
+  samplers of the DPM-Solver-v3 code (`codebases/edm/samplers`, which produced its published EDM numbers) against
+  ours on the same grids (`bash setup_third_party.sh` first; the tests are skipped without the repositories).
+* **aDDIM** (Heek et al., 2024, Alg. 3) uses `x_var(s)` calibrated on training images
+  (`scripts/calibrate_addim.py`, eta = 0.75). Alg. 3 applies the inflated update at every step, the last one
+  included, which leaves a residual of norm `sqrt(d x_var(s_{N-1}))` in the output: negligible with the hundreds of
+  steps of the paper, not with 5-20. Whether the last step is plain DDIM (`--final-mean`) is selected on held-out
+  seeds; the choice can only help the baseline.
 * **CAS** (Schioppa et al., 2026) follows the reference code of their Appendix C: DDIM with the data prediction
   replaced by a sample of `N(D, s^2 dD/dy)`, one Hutchinson probe through a JVP, variances per ConvDCT (8 x 8)
   frequency averaged over channels, and the fixed variance 0.1 at the first step (their default; selected
   against the Tweedie estimate on held-out seeds); the weak guidance terms are held fixed in the JVP (their
-  stop-gradient).
+  stop-gradient). Like aDDIM, the reference code also samples at the last step, so the output keeps the
+  Gaussian posterior sample of the last level; `--final-mean` (posterior mean there) is selected jointly with the
+  first-step variance on held-out seeds. With an exact Gaussian denoiser the loop samples the data exactly at any
+  number of steps (checked); its authors report it as weak at very few steps.
   The JVP uses forward-mode AD (`torch.func.jvp`, with plain attention kernels); `--cas-jvp fd` uses a finite
   difference instead.
 * **Teleportation** moves the initial noise with the exact Gaussian flow from the model's largest noise level to

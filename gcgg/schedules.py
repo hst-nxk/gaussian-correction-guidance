@@ -1,8 +1,13 @@
 """Noise-level grids s_0 > s_1 > ... > s_{N-1} > s_N = 0 in the variance-exploding parameterisation.
 
-A grid with N steps ends at s = 0, so a solver that evaluates the denoiser once per step uses N network evaluations
-and its last step maps y_{N-1} to the data (the 'final denoising step' of the paper is the first-order step from
-s_{N-1} to 0).  Flow-matching time is t = 1 / (1 + s).
+Two conventions for the end of a grid with N steps (make(..., end=...)):
+  zero   s_N = 0: the last step maps y_{N-1} to the data (the 'final denoising step' of the paper is the first-order
+         step from s_{N-1} to 0).  Flow-matching models (t = 1), EDM's Heun sampler, the official CAB code, the DDPM
+         of the paper.
+  smin   s_N = s_min > 0 and the sampler returns y(s_min) with no denoising step: the convention of the official
+         DPM-Solver, UniPC, DEIS / iPNDM (diff-sampler) and DPM-Solver-v3 code on EDM models, whose published FIDs
+         use N intervals from s_max to s_min.  Only for the 'edm' and 'logsnr' families (N + 1 levels).
+Flow-matching time is t = 1 / (1 + s).
 
   edm        Karras et al. (2022): s_i = (s_max^(1/rho) + i/(N-1) (s_min^(1/rho) - s_max^(1/rho)))^rho, i < N
   logsnr     uniform in log s between s_max and s_min (N levels)
@@ -20,9 +25,9 @@ import os
 import numpy as np
 
 
-def _finish(levels):
+def _finish(levels, zero=True):
     s = [float(v) for v in levels]
-    if s[-1] != 0.0:
+    if zero and s[-1] != 0.0:
         s.append(0.0)
     for a, b in zip(s[:-1], s[1:]):
         if not a > b:
@@ -83,10 +88,18 @@ def from_list(spec):
     return _finish(levels)
 
 
-def make(spec, N, defaults=None, abar=None):
+def make(spec, N, defaults=None, abar=None, end="zero"):
     """spec: 'edm', 'edm:rho=5', 'logsnr', 'uniform_t:t_min=1e-3', 'quad', 'cab_edm', 'hurault:c=0.006,beta=7',
-    'list:<levels or json file>'.  defaults: model defaults (s_min, s_max, rho, t_min) overridden by the spec."""
+    'list:<levels or json file>'.  defaults: model defaults (s_min, s_max, rho, t_min) overridden by the spec.
+    end: 'zero' (s_N = 0) or 'smin' (N + 1 levels from s_max to s_min, no final 0; edm and logsnr only)."""
     kind, _, arg = spec.partition(":")
+    if end not in ("zero", "smin"):
+        raise ValueError(f"unknown grid end {end}")
+    if end == "smin":
+        if kind not in ("edm", "logsnr"):
+            raise ValueError(f"grid end 'smin' is defined for the edm and logsnr families, not '{spec}'")
+        levels = make(spec, N + 1, defaults, abar)[:-1]          # N + 1 positive levels, s_max ... s_min
+        return _finish(levels, zero=False)
     if kind == "list":
         return from_list(arg)
     kw = dict(defaults or {})

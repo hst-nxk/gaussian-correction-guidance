@@ -12,6 +12,7 @@ any method option is selected the same way (teleportation level, CAS first-step 
       --param teleport --values 2,5,10,20,40 --nfes 4,5,6,8,10,15,20 --ref refs/cifar10.pt --out profiles/uvp_tele.json
 Any other method option (guidance, grid, AREX-C) is passed through unchanged."""
 import argparse
+import itertools
 import os
 import sys
 
@@ -30,8 +31,10 @@ def main():
     cli.add_method_args(p, nfe_required=False)
     p.add_argument("--nfes", required=True)
     p.add_argument("--rhos", default="0.05,0.1,0.2,0.35,0.5")
-    p.add_argument("--param", default="arex_rho", help="option to select (attribute name of the parsed options)")
-    p.add_argument("--values", default="", help="candidate values of --param (default: --rhos)")
+    p.add_argument("--param", default="arex_rho", help="option(s) to select (attribute names of the parsed options; "
+                                                       "several: comma-separated, searched jointly)")
+    p.add_argument("--values", default="", help="candidate values of --param (default: --rhos); for several "
+                                                "parameters one comma list per parameter, separated by ';'")
     p.add_argument("--sel-seeds", default="1000000-1009999")
     p.add_argument("--ref", required=True)
     p.add_argument("--inception", default="ckpt/inception-2015-12-05.pt")
@@ -40,9 +43,14 @@ def main():
     a = p.parse_args()
     if a.param == "arex_rho":
         a.solver = "arex"
-    if not hasattr(a, a.param):
-        raise SystemExit(f"unknown option {a.param}")
-    values = [float(v) for v in (a.values or a.rhos).split(",")]
+    params = a.param.split(",")
+    for name in params:
+        if not hasattr(a, name):
+            raise SystemExit(f"unknown option {name}")
+    lists = [[float(v) for v in part.split(",")] for part in (a.values or a.rhos).split(";")]
+    if len(lists) != len(params):
+        raise SystemExit(f"{len(params)} parameters but {len(lists)} value lists")
+    values = list(itertools.product(*lists))
     utils.setup_torch()
     device = utils.pick_device(0)
     ref = torch.load(a.ref, map_location="cpu", weights_only=False)["inception"]
@@ -56,9 +64,11 @@ def main():
         res["rho"], res["scheme"] = res["best"], a.arex_scheme
     for nfe in [int(v) for v in a.nfes.split(",")]:
         res["fid"][str(nfe)] = {}
-        for rho in values:
+        for combo in values:
             a.nfe, a.arex_rho_from, a.select_from = nfe, "", ""
-            setattr(a, a.param, rho)
+            for name, v in zip(params, combo):
+                cli.set_option(a, name, v)
+            rho = combo[0] if len(combo) == 1 else ",".join(f"{v:g}" for v in combo)
             sampler = Sampler(model, cli.method_from_args(a), G, gnet, a.labels, profile, alpha)
             acc = metrics.StatsAccumulator(inc.dim, device)
             ok = True
@@ -75,7 +85,7 @@ def main():
             res["fid"][str(nfe)][str(rho)] = fid
             utils.log(f"NFE {nfe} {a.param} {rho}: FID({len(seeds)}) {fid:.3f}")
         best = min(res["fid"][str(nfe)].items(), key=lambda kv: kv[1])[0]
-        res["best"][str(nfe)] = float(best)
+        res["best"][str(nfe)] = float(best) if len(params) == 1 else [float(v) for v in best.split(",")]
         utils.log(f"NFE {nfe}: {a.param} = {best}")
         utils.save_json(res, a.out)
     utils.log(f"-> {a.out}")

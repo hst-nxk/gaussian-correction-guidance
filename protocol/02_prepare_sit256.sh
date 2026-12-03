@@ -24,8 +24,9 @@ SEL="python scripts/select_rho.py --nfes $NFE_LIST --sel-seeds $SELSEEDS_LARGE -
 MODEL="--model sit-xl2-256"
 P=$PROF/sit
 jobs_begin prep_sit
-raw "[ -f stats/addim_sit.json ] || python scripts/calibrate_addim.py $MODEL --data folder:$IMAGENET --resolution 256" \
-    "--latents --out stats/addim_sit.json"
+raw "( [ -f stats/addim_sit.json ] || python scripts/calibrate_addim.py $MODEL --data folder:$IMAGENET --resolution 256" \
+    "--latents --out stats/addim_sit.json ) && ( [ -f ${P}_addim.json ] || $SEL $MODEL --solver addim" \
+    "--addim-xvar stats/addim_sit.json --param final_mean --values 0,1 --out ${P}_addim.json )"
 raw "( [ -f $P.pt ] || python scripts/measure_profile.py $MODEL $ST --out $P.pt )" \
     "&& ( [ -f ${P}_rho_ab2.json ] || $SEL $MODEL --solver arex --arex-scheme ab2 --profile $P.pt" \
     "--out ${P}_rho_ab2.json )"
@@ -37,7 +38,9 @@ raw "( [ -f ${P}_gg.pt ] || python scripts/measure_profile.py $MODEL $ST $GG --o
     "&& ( [ -f ${P}_gg_rho_ab2.json ] || $SEL $MODEL $GG --solver arex --arex-scheme ab2 --profile ${P}_gg.pt" \
     "--out ${P}_gg_rho_ab2.json )"
 raw "[ -f ${P}_tele.json ] || $SEL $MODEL --solver dpmpp2m --param teleport --values 2,5,10,20,40 --out ${P}_tele.json"
-raw "[ -f ${P}_cas.json ] || $SEL $MODEL --solver cas --param cas_first_var --values 0,0.1 --out ${P}_cas.json"
+raw "[ -f ${P}_cas.json ] || $SEL $MODEL --solver cas --param cas_first_var,final_mean" \
+    "--values '0,0.1;0,1' --out ${P}_cas.json"
+raw "[ -f ${P}_unipc.json ] || $SEL $MODEL --solver unipc --param variant --values 1,2 --out ${P}_unipc.json"
 raw "[ -f ${P}_mg.json ] || $SEL $MODEL --solver dpmpp2m --gc --mg-interval 0.1,0.7 --param mg" \
     "--values 0.05,0.1,0.2,0.4 --out ${P}_mg.json"
 raw "[ -f ${P}_pag.json ] || $SEL $MODEL --solver dpmpp2m --gc --param pag --values 0.25,0.5,1,2 --out ${P}_pag.json"

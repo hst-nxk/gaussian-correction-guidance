@@ -15,18 +15,20 @@ P=$PROF/img64_s
 R=$RUNS/img64/s
 OPT=schedules/img64_dpmpp2m
 need $REF stats/img64.pt $P.pt ${P}_rho_ab2.json ${P}_gg.pt ${P}_gg_rho_ab2.json ${P}_tele.json ${P}_cas.json \
-     ${P}_mg.json ${P}_pag.json stats/addim_img64_s.json
+     ${P}_mg.json ${P}_pag.json stats/addim_img64_s.json ${P}_addim.json ${P}_unipc.json
 jobs_begin img64
 
 for n in $NFES; do
     for s in ddim dpmpp2m dpmpp3m unipc deis ipndm heun; do
-        job $REF $R/${s}_nfe$n    $MODEL $ST --solver $s --nfe $n
-        job $REF $R/${s}+gc_nfe$n $MODEL $ST --solver $s --nfe $n --gc
+        X=""; [ $s = unipc ] && X="--select-from ${P}_unipc.json"
+        job $REF $R/${s}_nfe$n    $MODEL $ST --solver $s --nfe $n $X
+        job $REF $R/${s}+gc_nfe$n $MODEL $ST --solver $s --nfe $n --gc $X
     done
     job $REF $R/arex-ab2_nfe$n $MODEL $ST --solver arex --arex-scheme ab2 --nfe $n --profile $P.pt \
         --arex-rho-from ${P}_rho_ab2.json
     job $REF $R/cab_nfe$n   $MODEL $ST --solver cab --nfe $n --grid cab_edm
-    job $REF $R/addim_nfe$n $MODEL $ST --solver addim --nfe $n --addim-xvar stats/addim_img64_s.json
+    job $REF $R/addim_nfe$n $MODEL $ST --solver addim --nfe $n --addim-xvar stats/addim_img64_s.json \
+        --select-from ${P}_addim.json
     job $REF $R/cas_nfe$n   $MODEL $ST --solver cas --nfe $n --select-from ${P}_cas.json
     job $REF $R/tele+dpmpp2m_nfe$n    $MODEL $ST --solver dpmpp2m --nfe $n --select-from ${P}_tele.json
     job $REF $R/tele+dpmpp2m+gc_nfe$n $MODEL $ST --solver dpmpp2m --nfe $n --gc --select-from ${P}_tele.json

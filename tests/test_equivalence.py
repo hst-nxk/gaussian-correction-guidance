@@ -234,7 +234,7 @@ def test_arex_exact_on_gaussian():
 # ------------------------------------------------------------------ diffusers' EDM DPM-Solver++ (2M / 3M)
 
 @pytest.mark.parametrize("order", [1, 2, 3])
-@pytest.mark.parametrize("N", [4, 5, 8, 16])
+@pytest.mark.parametrize("N", [4, 5, 8, 12])     # diffusers lowers the final orders only below 15 steps
 def test_dpmpp_matches_diffusers(order, N):
     diffusers = pytest.importorskip("diffusers")
     gmm = random_mixture(d=4, seed=9)

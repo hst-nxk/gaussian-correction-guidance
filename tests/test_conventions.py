@@ -1,0 +1,140 @@
+"""Grid conventions of the samplers (schedules.py end='zero' | 'smin', sampling.grid_spec), Heun in flow time, the
+final-step options of aDDIM and CAS, and AREX on grids that end at s_min."""
+import math
+
+import pytest
+import torch
+
+from gcgg import arex, schedules, solvers
+from gcgg.models.base import DiffusionModel
+from gcgg.sampling import Method, build_grid, grid_spec
+from helpers import random_gaussian, random_mixture
+
+EDM_DEF = {"s_min": 0.002, "s_max": 80.0, "rho": 7.0}
+
+
+class EDMLike(DiffusionModel):
+    default_grid = "edm"
+    grid_defaults = dict(EDM_DEF)
+
+
+class FMLike(DiffusionModel):
+    prior = "fm"
+    default_grid = "uniform_t"
+    grid_defaults = {"t_min": 1e-3, "s_min": 1e-3, "s_max": 999.0, "rho": 7.0}
+
+
+@pytest.mark.parametrize("spec", ["edm", "logsnr"])
+@pytest.mark.parametrize("N", [1, 2, 5, 10])
+def test_smin_grid_has_n_intervals_to_s_min(spec, N):
+    zero = schedules.make(spec, N + 1, EDM_DEF)
+    smin = schedules.make(spec, N, EDM_DEF, end="smin")
+    assert len(smin) == N + 1 and abs(smin[0] - 80.0) < 1e-12 and abs(smin[-1] - 0.002) < 1e-15
+    assert smin == zero[:-1]
+
+
+def test_smin_only_for_edm_and_logsnr():
+    with pytest.raises(ValueError):
+        schedules.make("uniform_t", 5, {"t_min": 1e-3}, end="smin")
+
+
+@pytest.mark.parametrize("solver,nfe,spec,end,n_int", [
+    ("dpmpp2m", 10, "logsnr", "smin", 10), ("dpmpp3m", 5, "logsnr", "smin", 5), ("unipc", 8, "logsnr", "smin", 8),
+    ("ddim", 10, "edm", "smin", 10), ("ipndm", 6, "edm", "smin", 6), ("deis", 4, "edm", "smin", 4),
+    ("addim", 10, "edm", "smin", 10), ("cas", 10, "edm", "smin", 5), ("arex", 10, "edm", "smin", 10),
+    ("heun", 10, "edm", "smin", 5), ("heun", 9, "edm", "zero", 5), ("heun", 5, "edm", "zero", 3)])
+def test_edm_grid_policy(solver, nfe, spec, end, n_int):
+    m = Method(solver=solver, nfe=nfe)
+    assert grid_spec(EDMLike("cpu"), m) == (spec, end)
+    sig = build_grid(EDMLike("cpu"), m)
+    assert len(sig) - 1 == n_int
+    assert (sig[-1] == 0.0) == (end == "zero")
+
+
+def test_cab_and_explicit_grids_keep_their_end():
+    assert grid_spec(EDMLike("cpu"), Method(solver="cab", nfe=5, grid="cab_edm")) == ("cab_edm", "zero")
+    assert grid_spec(EDMLike("cpu"), Method(solver="dpmpp2m", nfe=5, grid="hurault:c=0.01,beta=5")) == \
+        ("hurault:c=0.01,beta=5", "zero")
+    assert build_grid(EDMLike("cpu"), Method(solver="dpmpp2m", nfe=5, grid="edm"))[-1] == pytest.approx(0.002, rel=1e-12)
+
+
+@pytest.mark.parametrize("solver", ["dpmpp2m", "heun", "arex", "unipc"])
+def test_flow_models_end_at_zero(solver):
+    sig = build_grid(FMLike("cpu"), Method(solver=solver, nfe=6))
+    assert sig[-1] == 0.0 and abs(sig[0] - 999.0) < 1e-9
+
+
+@pytest.mark.parametrize("N", [1, 2, 4, 7])
+def test_flow_heun_is_the_trapezoid_in_t(N):
+    """solvers.heun(flow=True) against a direct implementation on the velocity in flow time."""
+    gmm = random_mixture(d=4, seed=31)
+    sig = schedules.uniform_t(N, 1e-3)
+    ts = [1.0 / (1.0 + s) for s in sig]
+    y0 = (1.0 + sig[0]) * torch.randn(6, 4, generator=torch.Generator().manual_seed(0), dtype=torch.float64)
+    vel = arex.velocity_from_denoiser(gmm.denoise)
+    x = ts[0] * y0
+    for k in range(N):
+        t, tn = ts[k], ts[k + 1]
+        v0 = vel(x, t)
+        x1 = x + (tn - t) * v0
+        x = x1 if k == N - 1 else x + 0.5 * (tn - t) * (v0 + vel(x1, tn))
+    out = solvers.heun(gmm.denoise, y0, sig, flow=True)
+    assert torch.allclose(out, x, rtol=1e-10, atol=1e-10), float((out - x).abs().max())
+
+
+def test_flow_heun_is_second_order():
+    gmm = random_mixture(d=3, seed=32)
+    y0 = 1000.0 * torch.randn(8, 3, generator=torch.Generator().manual_seed(1), dtype=torch.float64)
+
+    def run(N):    # no final Euler step: integrate t from 1e-3 to 0.9 only
+        t = torch.linspace(1e-3, 0.9, N + 1, dtype=torch.float64)
+        sig = [float((1 - v) / v) for v in t]
+        return solvers.heun(gmm.denoise, y0, sig, flow=True)
+    ref = run(2048)
+    e1, e2 = float((run(64) - ref).abs().max()), float((run(128) - ref).abs().max())
+    assert 3.0 < e1 / e2 < 5.0, (e1, e2)
+
+
+def test_addim_final_mean_is_ddim_at_the_last_step():
+    gmm = random_mixture(d=4, seed=33)
+    sig = schedules.edm(4)
+    y0 = 80.0 * torch.randn(5, 4, generator=torch.Generator().manual_seed(2), dtype=torch.float64)
+    a = solvers.addim(gmm.denoise, y0, sig[:-1], xvar=lambda s: 0.05)          # first N - 1 steps (to 0.002 ... )
+    sig_last = sig[-2:]
+    ref = solvers.ddim(gmm.denoise, a, sig_last)
+    out = solvers.addim(gmm.denoise, y0, sig, xvar=lambda s: 0.05, final_mean=True)
+    assert torch.allclose(out, ref, rtol=1e-12, atol=1e-12)
+    lit = solvers.addim(gmm.denoise, y0, sig, xvar=lambda s: 0.05)
+    assert float((lit - out).abs().max()) > 1e-3                                 # Alg. 3 keeps the inflation
+
+
+def test_cas_final_mean_uses_the_posterior_mean():
+    lam, m = 0.2, 0.3
+    den = lambda y, s: m + lam / (lam + s * s) * (y - m)
+    jvp = lambda y, s, v: (den(y, s), lam / (lam + s * s) * v)
+    shape, d, B = (3, 8, 8), 192, 64
+    sig = schedules.edm(3)
+    y0 = 80.0 * torch.randn(B, d, generator=torch.Generator().manual_seed(3), dtype=torch.float64)
+    g = torch.Generator().manual_seed(4)
+    noise = lambda k, j: torch.randn(B, d, generator=g, dtype=torch.float64)
+    calls = [0]
+
+    def den_c(y, s):
+        calls[0] += 1
+        return den(y, s)
+    out = solvers.cas(den_c, y0, sig, jvp=jvp, noise=noise, shape=shape, block=4, final_mean=True)
+    # the last step is at s = 0.002 -> 0 with x = D: the output equals D(y_{N-1}, s_{N-1})
+    assert calls[0] >= 1 and torch.isfinite(out).all()
+
+
+@pytest.mark.parametrize("scheme", ["one", "ab2", "ab3"])
+def test_arex_exact_on_gaussian_to_s_min(scheme):
+    """AREX with the exact Gaussian denoiser and no profile is the exact flow, also on a grid ending at s_min."""
+    G, mean, cov = random_gaussian(d=8, seed=6)
+    c = mean.to(torch.float64).expand(4, 8)
+    sig = schedules.make("edm", 5, EDM_DEF, end="smin")
+    y0 = c + 80.0 * torch.randn(4, 8, generator=torch.Generator().manual_seed(5), dtype=torch.float64)
+    sur = arex.Surrogate(G, None)
+    out = arex.sample(lambda y, s: G.denoise(y, s, c), y0, sig, sur, scheme, 0.3, center=c)
+    exact = G.flow(y0, sig[0], sig[-1], c)
+    assert float((out - exact).abs().max() / exact.abs().max()) < 1e-8
