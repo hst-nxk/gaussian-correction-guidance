@@ -26,8 +26,9 @@ tests/           CPU tests (exactness of GC, convergence orders, equivalence wit
 ## Setup
 
 ```bash
-# Python >= 3.9 and a CUDA build of PyTorch >= 2.1 (developed with 2.5.1)
-pip install -r requirements.txt
+# Python >= 3.9.  First a CUDA build of PyTorch that matches the driver (developed with 2.5.1+cu121):
+pip install torch==2.5.1 torchvision==0.20.1 --index-url https://download.pytorch.org/whl/cu121
+pip install -r requirements.txt    # does not touch torch; pins diffusers < 0.36, huggingface_hub < 1.0
 bash setup_third_party.sh          # EDM, EDM2, SiT, TorchCFM 1.0.4, DPM-Solver-v3 at pinned commits
 bash download_checkpoints.sh       # [all|cifar|img64|sit]: checkpoints into ckpt/, references into refs/
 python -m pytest -q tests          # CPU, about 30 s
