@@ -23,7 +23,9 @@ Solvers (NFE = number of steps N unless noted):
                              the last two steps (diffusers convention); the step to s = 0 is first order
   unipc                      UniPC (Zhao et al.) with the UniC corrector, data prediction, variant bh1 | bh2,
                              order p (official implementation's coefficients)
-  deis                       DEIS rho-AB (Zhang & Chen): Adams-Bashforth on eps in s with exact Lagrange weights
+  deis                       DEIS (Zhang & Chen): Adams-Bashforth on eps with exponential-integrator weights, the
+                             Lagrange basis in a time variable: VP time t (tAB, the DEIS of diff-sampler's
+                             published EDM numbers), flow time, or s itself (rho-AB)
   ipndm                      improved PNDM: fixed Adams-Bashforth coefficients on eps in s (max order 4)
   heun                       EDM's deterministic Heun (Karras et al., Alg. 1); 2N - 1 NFE on a grid ending at 0,
                              2N NFE on a grid ending at s_min (no Euler step).  flow=True (flow-matching
@@ -264,7 +266,39 @@ def unipc(den, y, sig, gc=None, order=3, variant="bh2", **_):
     return y
 
 
-def deis(den, y, sig, gc=None, order=3, **_):
+_GL = np.polynomial.legendre.leggauss(64)
+
+
+def deis_weights(nodes_s, s, sn, time="s", vp=None):
+    """int_s^sn l_j(tau(u)) du over the interval in s, with l_j the Lagrange basis on the time values tau of
+    nodes_s; i.e. int ds/dtau l_j(tau) dtau.  time: 's' (rho-AB, exact), 'flow' (tau = 1 / (1 + s)) or 'vp'
+    (tau = VP time of schedules.vp_time, vp = (sigma, dsigma, t_of)); 64-point Gauss-Legendre in tau."""
+    if time == "s":
+        return lagrange_integrals(nodes_s, s, sn)
+    if time == "flow":
+        tau = lambda v: 1.0 / (1.0 + v)
+        dsdtau = lambda t: -1.0 / (t * t)
+    elif time == "vp":
+        tau = lambda v: float(vp[2](v))
+        dsdtau = vp[1]
+    else:
+        raise ValueError(time)
+    a, b = tau(s), tau(sn)
+    taus = [tau(v) for v in nodes_s]
+    x, w = _GL
+    q = 0.5 * (b - a) * x + 0.5 * (a + b)
+    f = dsdtau(q) * 0.5 * (b - a) * w
+    out = []
+    for j, tj in enumerate(taus):
+        lj = np.ones_like(q)
+        for m, tm in enumerate(taus):
+            if m != j:
+                lj = lj * (q - tm) / (tj - tm)
+        out.append(float((f * lj).sum()))
+    return out
+
+
+def deis(den, y, sig, gc=None, order=3, time="s", vp=None, **_):
     N = len(sig) - 1
     hist = []                                                # (s, eps)
     for k in range(N):
@@ -274,7 +308,7 @@ def deis(den, y, sig, gc=None, order=3, **_):
         if gc is not None:
             gc.anchor(y, s)
         p = min(order, len(hist))
-        C = lagrange_integrals([hist[-1 - j][0] for j in range(p)], s, sn)
+        C = deis_weights([hist[-1 - j][0] for j in range(p)], s, sn, time, vp)
         cb = Combo().add(1.0, y, "y", s)
         for j in range(p):
             cb.add(C[j], hist[-1 - j][1], "eps", hist[-1 - j][0])

@@ -19,7 +19,7 @@ P=$PROF/sit
 R=$RUNS/sit256
 OPT=schedules/in256_dpmpp2m
 need $REF stats/in256_latents.pt $P.pt ${P}_rho_ab2.json ${P}_cfg1.5.pt ${P}_cfg1.5_rho_ab2.json ${P}_gg.pt \
-     ${P}_gg_rho_ab2.json ${P}_tele.json ${P}_cas.json ${P}_mg.json ${P}_pag.json ${P}_cfgint.json stats/addim_sit.json \
+     ${P}_gg_rho_ab2.json ${P}_tele.json ${P}_cas.json ${P}_mg.json ${P}_mg_gc.json ${P}_pag.json ${P}_pag_gc.json ${P}_cfgint.json ${P}_cfgint_gc.json stats/addim_sit.json \
      ${P}_addim.json ${P}_unipc.json
 jobs_begin sit256
 
@@ -54,13 +54,13 @@ for n in $NFES; do
     job $REF $R/guid/dpmpp2m+gc+gg_nfe$n   $MODEL $ST --solver dpmpp2m --nfe $n --gc $GG
     job $REF $R/guid/arex-ab2+gg_nfe$n     $MODEL $ST --solver arex --arex-scheme ab2 --nfe $n $GG \
         --profile ${P}_gg.pt --arex-rho-from ${P}_gg_rho_ab2.json
-    job $REF $R/guid/dpmpp2m+gc+mg_nfe$n   $MODEL $ST --solver dpmpp2m --nfe $n --gc $MGI --select-from ${P}_mg.json
-    job $REF $R/guid/dpmpp2m+cfgint_nfe$n  $MODEL $ST --solver dpmpp2m --nfe $n --center cfg --cfg-interval 0.1,0.7 \
+    job $REF $R/guid/dpmpp2m+gc+mg_nfe$n   $MODEL $ST --solver dpmpp2m --nfe $n --gc $MGI --select-from ${P}_mg_gc.json
+    job $REF $R/guid/dpmpp2m+cfgint_nfe$n  $MODEL $ST --solver dpmpp2m --nfe $n --center cfg \
         --select-from ${P}_cfgint.json
     job $REF $R/guid/dpmpp2m+gc+cfgint_nfe$n $MODEL $ST --solver dpmpp2m --nfe $n --gc --center cfg \
-        --cfg-interval 0.1,0.7 --select-from ${P}_cfgint.json
+        --select-from ${P}_cfgint_gc.json
     job $REF $R/guid/dpmpp2m+pag_nfe$n     $MODEL $ST --solver dpmpp2m --nfe $n --select-from ${P}_pag.json
-    job $REF $R/guid/dpmpp2m+gc+pag_nfe$n  $MODEL $ST --solver dpmpp2m --nfe $n --gc --select-from ${P}_pag.json
+    job $REF $R/guid/dpmpp2m+gc+pag_nfe$n  $MODEL $ST --solver dpmpp2m --nfe $n --gc --select-from ${P}_pag_gc.json
 done
 
 jobs_run

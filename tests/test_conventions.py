@@ -2,6 +2,8 @@
 final-step options of aDDIM and CAS, and AREX on grids that end at s_min."""
 import math
 
+import numpy as np
+
 import pytest
 import torch
 
@@ -40,7 +42,7 @@ def test_smin_only_for_edm_and_logsnr():
 
 @pytest.mark.parametrize("solver,nfe,spec,end,n_int", [
     ("dpmpp2m", 10, "logsnr", "smin", 10), ("dpmpp3m", 5, "logsnr", "smin", 5), ("unipc", 8, "logsnr", "smin", 8),
-    ("ddim", 10, "edm", "smin", 10), ("ipndm", 6, "edm", "smin", 6), ("deis", 4, "edm", "smin", 4),
+    ("ddim", 10, "edm", "smin", 10), ("ipndm", 6, "edm", "smin", 6), ("deis", 4, "vp_time", "smin", 4),
     ("addim", 10, "edm", "smin", 10), ("cas", 10, "edm", "smin", 5), ("arex", 10, "edm", "smin", 10),
     ("heun", 10, "edm", "smin", 5), ("heun", 9, "edm", "zero", 5), ("heun", 5, "edm", "zero", 3)])
 def test_edm_grid_policy(solver, nfe, spec, end, n_int):
@@ -138,3 +140,75 @@ def test_arex_exact_on_gaussian_to_s_min(scheme):
     out = arex.sample(lambda y, s: G.denoise(y, s, c), y0, sig, sur, scheme, 0.3, center=c)
     exact = G.flow(y0, sig[0], sig[-1], c)
     assert float((out - exact).abs().max() / exact.abs().max()) < 1e-8
+
+
+def test_vp_time_grid_and_map():
+    sigma, dsigma, t_of = schedules.vp_time(0.002, 80.0)
+    assert abs(sigma(1.0) - 80.0) < 1e-9 and abs(sigma(1e-3) - 0.002) < 1e-12
+    t = np.linspace(1e-3, 1, 50)
+    assert np.allclose(t_of(sigma(t)), t, rtol=1e-10)
+    h = 1e-6
+    assert np.allclose(dsigma(t[1:-1]), (sigma(t[1:-1] + h) - sigma(t[1:-1] - h)) / (2 * h), rtol=1e-5)
+    g = schedules.make("vp_time", 6, EDM_DEF, end="smin")
+    assert len(g) == 7 and abs(g[0] - 80) < 1e-9 and abs(g[-1] - 0.002) < 1e-12
+
+
+@pytest.mark.parametrize("time", ["vp", "flow", "s"])
+def test_deis_weights_integrate_polynomials(time):
+    """The weights reproduce int ds for any eps that is a polynomial of degree < p in the basis time."""
+    vp = schedules.vp_time(0.002, 80.0)
+    tau = {"vp": lambda v: float(vp[2](v)), "flow": lambda v: 1 / (1 + v), "s": lambda v: v}[time]
+    nodes, s, sn = [2.0, 5.0, 11.0], 2.0, 0.7
+    w = solvers.deis_weights(nodes, s, sn, time, vp)
+    for deg in range(3):
+        f = lambda v: tau(v) ** deg
+        # int_s^sn f(tau(u)) du by brute force in u
+        u = np.linspace(s, sn, 200001)
+        ref = np.trapz([f(v) for v in u], u)
+        assert abs(sum(wj * f(nj) for wj, nj in zip(w, nodes)) - ref) < 1e-6 * max(1, abs(ref))
+
+
+def _args(*argv):
+    import argparse
+    from gcgg import cli
+    p = argparse.ArgumentParser()
+    cli.add_model_args(p)
+    cli.add_gauss_args(p)
+    cli.add_method_args(p, nfe_required=False)
+    return cli, p.parse_args(["--model", "edm-cifar10-uncond-vp", *argv])
+
+
+def test_cfg_interval_presets_and_selection(tmp_path):
+    """Published guidance intervals (sigma in (lo, hi]) map to t = 1/(1+sigma); a held-out selection of
+    (cfg, cfg_interval_preset) sets both the weight and the interval."""
+    cli, a = _args("--solver", "dpmpp2m", "--nfe", "5", "--cfg", "2.5", "--cfg-interval-preset", "1")
+    m = cli.method_from_args(a)
+    (t,) = [x for x in m.terms if x.kind == "cfg"]
+    assert abs(t.w - 1.5) < 1e-12 and t.channels == 3
+    assert abs(t.t_lo - 1 / 2.02) < 1e-12 and abs(t.t_hi - 1 / 1.34) < 1e-12
+    import json
+    f = tmp_path / "sel.json"
+    f.write_text(json.dumps({"param": "cfg,cfg_interval_preset", "best": {"5": [3.0, 2.0]}}))
+    cli, a = _args("--solver", "dpmpp2m", "--nfe", "5", "--select-from", str(f))
+    (t,) = [x for x in cli.method_from_args(a).terms if x.kind == "cfg"]
+    assert abs(t.w - 2.0) < 1e-12 and abs(t.t_lo - 1 / 2.61) < 1e-12 and abs(t.t_hi - 1 / 1.19) < 1e-12
+
+
+def test_autoguidance_is_edm2_lerp():
+    """EDM2: gnet(x).lerp(net(x), g) = D + (g - 1) (D - D_guide)."""
+    cli, a = _args("--solver", "dpmpp2m", "--nfe", "5", "--autog", "1.7")
+    (t,) = [x for x in cli.method_from_args(a).terms if x.kind == "auto"]
+    D, Dg = torch.randn(3, 5, dtype=torch.float64), torch.randn(3, 5, dtype=torch.float64)
+    assert torch.allclose(D + t.w * (D - Dg), Dg.lerp(D, 1.7))
+
+
+@pytest.mark.parametrize("c,beta,N", [(0.006, 7.0, 5), (1e-4, 3.0, 10), (2.0, 20.0, 4)])
+def test_hurault_grid_is_their_generalized_schedule(c, beta, N):
+    """theory.generalized_sigma of github.com/samuro95/diffusion-discretization-error @ 2c7a94b (transcribed):
+    sigma_t^2 = (a + t (b - a))^(2 beta) - c, a = c^(1/(2 beta)), b = (c + sigma_max^2)^(1/(2 beta)), on the time grid
+    linspace(1, 0, K) with K = N + 1 points."""
+    s_max = 80.0
+    a, b = c ** (1 / (2 * beta)), (c + s_max ** 2) ** (1 / (2 * beta))
+    t = np.linspace(1.0, 0.0, N + 1)
+    ref = np.sqrt(np.maximum((a + t * (b - a)) ** (2 * beta) - c, 0.0))
+    assert np.allclose(schedules.hurault(N, c, beta, s_max), ref, rtol=1e-12, atol=1e-8)   # t = 0: rounding in ref

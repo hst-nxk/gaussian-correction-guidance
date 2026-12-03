@@ -34,7 +34,15 @@ raw "[ -f ${P}_tele.json ] || $SEL $MODEL --solver dpmpp2m --param teleport --va
 raw "[ -f ${P}_cas.json ] || $SEL $MODEL --solver cas --param cas_first_var,final_mean" \
     "--values '0,0.1;0,1' --out ${P}_cas.json"
 raw "[ -f ${P}_unipc.json ] || $SEL $MODEL --solver unipc --param variant --values 1,2 --out ${P}_unipc.json"
-raw "[ -f ${P}_mg.json ] || $SEL $MODEL --solver dpmpp2m --gc --mg-interval 0.1,0.7 --param mg" \
-    "--values 0.05,0.1,0.2,0.4 --out ${P}_mg.json"
-raw "[ -f ${P}_pag.json ] || $SEL $MODEL --solver dpmpp2m --gc --param pag --values 0.25,0.5,1,2 --out ${P}_pag.json"
+# baselines with a weight: selected separately without and with GC, so each is tuned for itself
+for g in "" _gc; do
+    G=${g:+--gc}
+    raw "[ -f ${P}_mg$g.json ] || $SEL $MODEL --solver dpmpp2m $G --mg-interval 0.1,0.7 --param mg" \
+        "--values 0.05,0.1,0.2,0.4 --out ${P}_mg$g.json"
+    raw "[ -f ${P}_pag$g.json ] || $SEL $MODEL --solver dpmpp2m $G --param pag --values 0.25,0.5,1,2,3" \
+        "--out ${P}_pag$g.json"
+    # autoguidance: EDM2's scale 1.7 was tuned for 32 Heun steps (63 NFE); at few NFE it is also selected
+    raw "[ -f ${P}_autog$g.json ] || $SEL --model edm2-img64-s-autog --gnet edm2-img64-xs-autog --solver dpmpp2m $G" \
+        "--param autog --values 1.3,1.5,1.7,2.0,2.5 --out ${P}_autog$g.json"
+done
 jobs_run

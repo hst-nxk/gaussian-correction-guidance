@@ -6,7 +6,7 @@ Two conventions for the end of a grid with N steps (make(..., end=...)):
          of the paper.
   smin   s_N = s_min > 0 and the sampler returns y(s_min) with no denoising step: the convention of the official
          DPM-Solver, UniPC, DEIS / iPNDM (diff-sampler) and DPM-Solver-v3 code on EDM models, whose published FIDs
-         use N intervals from s_max to s_min.  Only for the 'edm' and 'logsnr' families (N + 1 levels).
+         use N intervals from s_max to s_min.  Only for the 'edm', 'logsnr' and 'vp_time' families (N + 1 levels).
 Flow-matching time is t = 1 / (1 + s).
 
   edm        Karras et al. (2022): s_i = (s_max^(1/rho) + i/(N-1) (s_min^(1/rho) - s_max^(1/rho)))^rho, i < N
@@ -16,6 +16,8 @@ Flow-matching time is t = 1 / (1 + s).
   cab_edm    the grid of the official CAB code: an (N+1)-level EDM grid whose smallest level is dropped
   hurault    the two-parameter family of Hurault et al. (2026, Eq. 11): s(t)^2 = c [1 + t/T ((1 + s_max^2/c)^(1/2b)
              - 1)]^(2b) - c, sampled at t/T = 1, (N-1)/N, ..., 1/N
+  vp_time    uniform in t^(1/rho) of the VP time t in [eps_s, 1] whose sigma(t) runs from s_max to s_min (the
+             'time_uniform' schedule of diff-sampler, rho = 2 = DEIS's quadratic time steps; vp_time() gives the map)
   list       explicit noise levels (comma-separated or a JSON file), 0 appended if missing
 """
 import json
@@ -47,6 +49,34 @@ def logsnr(N, s_min=0.002, s_max=80.0):
     if N == 1:
         return _finish([s_max])
     return _finish(np.exp(np.linspace(math.log(s_max), math.log(s_min), N)))
+
+
+def vp_time(s_min=0.002, s_max=80.0, eps_s=1e-3):
+    """The VP time of EDM / diff-sampler (solver_utils.edm2t): sigma(t)^2 = exp(beta_d t^2 / 2 + beta_min t) - 1 with
+    sigma(eps_s) = s_min and sigma(1) = s_max.  Returns (sigma(t), dsigma/dt, t(sigma))."""
+    beta_d = 2 * (math.log(s_min ** 2 + 1) / eps_s - math.log(s_max ** 2 + 1)) / (eps_s - 1)
+    beta_min = math.log(s_max ** 2 + 1) - 0.5 * beta_d
+
+    def sigma(t):
+        return np.sqrt(np.expm1(0.5 * beta_d * t * t + beta_min * t))
+
+    def dsigma(t):
+        g = 0.5 * beta_d * t * t + beta_min * t
+        return (beta_d * t + beta_min) * np.exp(g) / (2 * np.sqrt(np.expm1(g)))
+
+    def t_of(sig):
+        return (np.sqrt(beta_min ** 2 + 2 * beta_d * np.log1p(np.square(sig))) - beta_min) / beta_d
+    return sigma, dsigma, t_of
+
+
+def vp_time_grid(N, s_min=0.002, s_max=80.0, rho=2.0, eps_s=1e-3):
+    """N levels uniform in t^(1/rho) from t = 1 (s_max) to t = eps_s (s_min), then 0."""
+    sigma, _, _ = vp_time(s_min, s_max, eps_s)
+    if N == 1:
+        return _finish([s_max])
+    i = np.arange(N, dtype=np.float64)
+    t = (1 + i / (N - 1) * (eps_s ** (1 / rho) - 1)) ** rho
+    return _finish(sigma(t))
 
 
 def uniform_t(N, t_min=1e-3):
@@ -96,8 +126,8 @@ def make(spec, N, defaults=None, abar=None, end="zero"):
     if end not in ("zero", "smin"):
         raise ValueError(f"unknown grid end {end}")
     if end == "smin":
-        if kind not in ("edm", "logsnr"):
-            raise ValueError(f"grid end 'smin' is defined for the edm and logsnr families, not '{spec}'")
+        if kind not in ("edm", "logsnr", "vp_time"):
+            raise ValueError(f"grid end 'smin' is defined for the edm, logsnr and vp_time families, not '{spec}'")
         levels = make(spec, N + 1, defaults, abar)[:-1]          # N + 1 positive levels, s_max ... s_min
         return _finish(levels, zero=False)
     if kind == "list":
@@ -113,6 +143,8 @@ def make(spec, N, defaults=None, abar=None, end="zero"):
         return logsnr(N, kw.get("s_min", 0.002), kw.get("s_max", 80.0))
     if kind == "uniform_t":
         return uniform_t(N, kw.get("t_min", 1e-3))
+    if kind == "vp_time":
+        return vp_time_grid(N, kw.get("s_min", 0.002), kw.get("s_max", 80.0), kw.get("vp_rho", 2.0))
     if kind == "quad":
         if abar is None:
             raise ValueError("quad grid needs the model's abar table")

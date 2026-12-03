@@ -20,7 +20,7 @@ for M in uvp otcfm; do
     R=$RUNS/cifar10/$M
     need ${P}_unipc.json ${P}_addim.json
     need $P.pt ${P}_rho_ab2.json ${P}_rho_ab3.json ${P}_gg.pt ${P}_gg_rho_ab2.json ${P}_tele.json ${P}_cas.json \
-         ${P}_mg.json stats/addim_cifar10_$M.json
+         ${P}_mg.json ${P}_mg_gc.json stats/addim_cifar10_$M.json
     for n in $NFES; do
         for s in ddim dpmpp2m dpmpp3m unipc deis ipndm heun; do
             X=""; [ $s = unipc ] && X="--select-from ${P}_unipc.json"
@@ -44,7 +44,7 @@ for M in uvp otcfm; do
         job $REF $R/unipc+gc+gg_nfe$n     $MODEL $ST --solver unipc --nfe $n --gc $GG --select-from ${P}_unipc.json
         job $REF $R/arex-ab2+gg_nfe$n     $MODEL $ST --solver arex --arex-scheme ab2 --nfe $n $GG \
             --profile ${P}_gg.pt --arex-rho-from ${P}_gg_rho_ab2.json
-        job $REF $R/dpmpp2m+gc+mg_nfe$n   $MODEL $ST --solver dpmpp2m --nfe $n --gc $MGI --select-from ${P}_mg.json
+        job $REF $R/dpmpp2m+gc+mg_nfe$n   $MODEL $ST --solver dpmpp2m --nfe $n --gc $MGI --select-from ${P}_mg_gc.json
     done
 done
 
@@ -53,7 +53,7 @@ M=cvp
 MODEL="--model edm-cifar10-cond-vp"
 P=$PROF/cifar10_$M
 R=$RUNS/cifar10/$M
-need $P.pt ${P}_rho_ab2.json ${P}_gg.pt ${P}_gg_rho_ab2.json ${P}_mg.json ${P}_unipc.json
+need $P.pt ${P}_rho_ab2.json ${P}_gg.pt ${P}_gg_rho_ab2.json ${P}_mg.json ${P}_mg_gc.json ${P}_unipc.json
 for n in $NFES; do
     for s in dpmpp2m unipc heun; do
         X=""; [ $s = unipc ] && X="--select-from ${P}_unipc.json"
@@ -67,7 +67,7 @@ for n in $NFES; do
     job $REF $R/arex-ab2+gg_nfe$n   $MODEL $ST --solver arex --arex-scheme ab2 --nfe $n $GG --profile ${P}_gg.pt \
         --arex-rho-from ${P}_gg_rho_ab2.json
     job $REF $R/dpmpp2m+mg_nfe$n    $MODEL $ST --solver dpmpp2m --nfe $n $MGI --select-from ${P}_mg.json
-    job $REF $R/dpmpp2m+gc+mg_nfe$n $MODEL $ST --solver dpmpp2m --nfe $n --gc $MGI --select-from ${P}_mg.json
+    job $REF $R/dpmpp2m+gc+mg_nfe$n $MODEL $ST --solver dpmpp2m --nfe $n --gc $MGI --select-from ${P}_mg_gc.json
 done
 
 # DPM-Solver-v3 with its empirical model statistics (official code; EDM uncond-VP only)

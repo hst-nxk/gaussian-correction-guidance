@@ -41,9 +41,15 @@ raw "[ -f ${P}_tele.json ] || $SEL $MODEL --solver dpmpp2m --param teleport --va
 raw "[ -f ${P}_cas.json ] || $SEL $MODEL --solver cas --param cas_first_var,final_mean" \
     "--values '0,0.1;0,1' --out ${P}_cas.json"
 raw "[ -f ${P}_unipc.json ] || $SEL $MODEL --solver unipc --param variant --values 1,2 --out ${P}_unipc.json"
-raw "[ -f ${P}_mg.json ] || $SEL $MODEL --solver dpmpp2m --gc --mg-interval 0.1,0.7 --param mg" \
-    "--values 0.05,0.1,0.2,0.4 --out ${P}_mg.json"
-raw "[ -f ${P}_pag.json ] || $SEL $MODEL --solver dpmpp2m --gc --param pag --values 0.25,0.5,1,2 --out ${P}_pag.json"
-raw "[ -f ${P}_cfgint.json ] || $SEL $MODEL --solver dpmpp2m --gc --center cfg --cfg-interval 0.1,0.7 --param cfg" \
-    "--values 1.5,2,3,4 --out ${P}_cfgint.json"
+# baselines with a weight: selected separately without and with GC, so each is tuned for itself
+for g in "" _gc; do
+    G=${g:+--gc}
+    raw "[ -f ${P}_mg$g.json ] || $SEL $MODEL --solver dpmpp2m $G --mg-interval 0.1,0.7 --param mg" \
+        "--values 0.05,0.1,0.2,0.4 --out ${P}_mg$g.json"
+    raw "[ -f ${P}_pag$g.json ] || $SEL $MODEL --solver dpmpp2m $G --param pag --values 0.25,0.5,1,2,3" \
+        "--out ${P}_pag$g.json"
+    # CFG with a guidance interval: weight and interval (published ones, cli.CFG_INTERVAL_PRESETS)
+    raw "[ -f ${P}_cfgint$g.json ] || $SEL $MODEL --solver dpmpp2m $G --center cfg" \
+        "--param cfg,cfg_interval_preset --values '1.5,2,2.5,3,4;1,2,3,4,5' --out ${P}_cfgint$g.json"
+done
 jobs_run

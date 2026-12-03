@@ -47,8 +47,12 @@ for M in uvp cvp otcfm; do
         "&& ( [ -f ${P}_gg_rho_ab2.json ] || $SEL $MODEL $GG --solver arex --arex-scheme ab2 --profile ${P}_gg.pt" \
         "--out ${P}_gg_rho_ab2.json )"
     # mean-guidance weight on the held-out seeds
-    raw "[ -f ${P}_mg.json ] || $SEL $MODEL --solver dpmpp2m --gc --mg-interval 0.1,0.7 --param mg" \
-        "--values 0.05,0.1,0.2,0.4 --out ${P}_mg.json"
+    # baselines with a weight: selected separately without and with GC, so each is tuned for itself
+    for g in "" _gc; do
+        G=${g:+--gc}
+        raw "[ -f ${P}_mg$g.json ] || $SEL $MODEL --solver dpmpp2m $G --mg-interval 0.1,0.7 --param mg" \
+            "--values 0.05,0.1,0.2,0.4 --out ${P}_mg$g.json"
+    done
     # UniPC variant (B(h) = h or e^h - 1) per NFE: DPM-Solver-v3 reports the better of the two; here on held-out seeds
     raw "[ -f ${P}_unipc.json ] || $SEL $MODEL --solver unipc --param variant --values 1,2 --out ${P}_unipc.json"
     if [ $M = cvp ]; then

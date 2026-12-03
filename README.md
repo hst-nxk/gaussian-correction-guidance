@@ -58,8 +58,9 @@ after an interruption. Logs are in `logs/`, runs in `runs/<study>/`, tables in `
 export IMAGENET=/data/imagenet/train
 # 1) pipeline check (NFE 5 and 10, one seed set of 10k samples, 2.5k held-out samples): a few GPU-hours
 QUICK=1 bash protocol/00_prepare_cifar10.sh && QUICK=1 bash protocol/10_cifar10.sh
-# 2) our ports against published numbers (EDM CIFAR-10, 50k samples; about 4 GPU-hours)
-bash protocol/05_reproduce_cifar10.sh    # -> results/reproduce_cifar10_vs_published_full.md
+# 2) our ports against published numbers (CIFAR-10, 50k samples; about 8 GPU-hours)
+bash protocol/05_reproduce_cifar10.sh    # EDM: DPM-Solver-v3 Tab. 1, diff-sampler -> results/reproduce_cifar10_vs_published_full.md
+bash protocol/06_reproduce_icfm.sh       # I-CFM: AREX Tab. 1 (AREX, CAB, Euler, ...) -> results/reproduce_icfm_vs_published_full.md
 # 3) full study
 bash protocol/00_prepare_cifar10.sh      # Gaussian fits, references, aDDIM calibration, AREX profiles, selections
 bash protocol/10_cifar10.sh              # CIFAR-10 main tables
@@ -88,14 +89,15 @@ trade coverage for time.
 | ImageNet-256 | SiT-XL/2 on SD-VAE latents, without guidance and with CFG 1.5 | class means, within-class full covariance (d = 4096) |
 
 * **Solvers** with and without GC: DDIM, DPM-Solver++(2M), (3M), UniPC (order 3, bh1 or bh2 selected on held-out
-  seeds), DEIS (order 3), iPNDM (order 4), Heun, at 4, 5, 6, 8, 10, 15, 20 NFE, on the time steps of their
+  seeds), DEIS-tAB3, iPNDM (order 4), Heun, at 4, 5, 6, 8, 10, 15, 20 NFE, on the time steps of their
   authors' EDM experiments (see "Time steps" below; uniform in t from 1e-3 for flow models).
 * **Baselines**: AREX-AB2/AB3 with the residual profile and rho selected on held-out seeds (AREX-C with CFG), CAB,
   DPM-Solver-v3 (official code and statistics, EDM uncond-VP), aDDIM (calibrated x_var), covariance-aware sampling
   (CAS), analytical teleportation (level selected on held-out seeds), Gaussian-optimised time steps.
 * **Guidance at equal NFE**: GG (`w = 0.1` on `t in [0.1, 0.7]`, fixed) alone, with GC and with AREX; mean
-  guidance, PAG, CFG with an interval (scale) and autoguidance (EDM2 preset). The weights of the baselines are
-  selected on held-out seeds; GG keeps the fixed setting, so the comparison is conservative for GG.
+  guidance, PAG, CFG with an interval (weight and interval) and autoguidance (EDM2 preset, and its scale selected).
+  The weights of the baselines are selected on held-out seeds, separately without and with GC, so that each
+  configuration is tuned for itself; GG keeps the fixed setting, so the comparison is conservative for GG.
 * **Ablations**: covariance model (isotropic, diagonal, DCT, low-rank k in {64, 256, 1024}, full), number of
   fitting images (500, 2000, 10000, 50000 with flips), Gaussian start, GG weight and interval, GC with stochastic
   DDIM, the end of the grid (a final step to 0, with and without its correction), rho = 7 instead of logSNR time
@@ -127,8 +129,9 @@ python scripts/collect_results.py runs/full/cifar10 --csv results/cifar10.csv
   `D(y, s) ~ E[x | x + s eps = y]`. Flow models use `x_t = t y`, `t = 1/(1+s)`; VP models use `x = sqrt(abar) y`.
 * **Time steps** (`sampling.grid_spec`, `schedules.py`). On EDM / EDM2 models every solver runs as in the code
   behind its published EDM numbers: N intervals from 80 to 0.002 and the output is `y(0.002)`, with no extra
-  denoising step (`end = smin`; the official DPM-Solver, UniPC and DPM-Solver-v3 samplers with
-  `denoise_to_zero=False`). DPM-Solver++ and UniPC use uniform logSNR steps, the other solvers EDM's rho = 7.
+  denoising step (`end = smin`; the official DPM-Solver, UniPC and DPM-Solver-v3 samplers, and diff-sampler, with
+  `denoise_to_zero=False`). DPM-Solver++ and UniPC use uniform logSNR steps, DEIS quadratic steps in VP time
+  (diff-sampler's `time_uniform`, rho = 2), the other solvers EDM's rho = 7.
   Heun follows the Heun baseline of the DPM-Solver-v3 code: an even budget 2N is N Heun steps to 0.002, an odd
   budget 2N + 1 adds EDM's Euler step to 0. CAB keeps its official grid. Flow-matching models use uniform t from
   1e-3 to 1 (the step to t = 1 is part of the solver). lower_order_final as in those codes: first order at the last
@@ -155,7 +158,14 @@ python scripts/collect_results.py runs/full/cifar10 --csv results/cifar10.csv
   velocity in sigma = 1 - t, Euler then AB2 with weights 3/2, -1/2; then CAB on eps in lambda = s).
   `tests/test_official.py` runs both official functions against ours, and runs the DPM-Solver++, UniPC and Heun
   samplers of the DPM-Solver-v3 code (`codebases/edm/samplers`, which produced its published EDM numbers) against
-  ours on the same grids (`bash setup_third_party.sh` first; the tests are skipped without the repositories).
+  ours on the same grids, and the Euler, Heun, iPNDM and DEIS-tAB samplers of diff-sampler (github.com/zju-pi/
+  diff-sampler @ 12513d1, the code of the AMED-Solver tables) against ours (`bash setup_third_party.sh` first; the
+  tests are skipped without the repositories).
+* **DEIS** is tAB (Zhang & Chen, 2023): Adams-Bashforth on eps with the exponential-integrator weights of a
+  Lagrange basis in a time variable, the VP time of EDM on EDM models (diff-sampler's `deis_mode='tab'`, the variant
+  with published EDM numbers; our weights use 64-point Gauss-Legendre instead of a 10^4-point Riemann sum), flow
+  time on flow models, `--deis-time s` for rho-AB. **iPNDM** is the fixed-step Adams-Bashforth of order 4 on eps in s,
+  with lower orders at the start, as in diff-sampler.
 * **aDDIM** (Heek et al., 2024, Alg. 3) uses `x_var(s)` calibrated on training images
   (`scripts/calibrate_addim.py`, eta = 0.75). Alg. 3 applies the inflated update at every step, the last one
   included, which leaves a residual of norm `sqrt(d x_var(s_{N-1}))` in the output: negligible with the hundreds of
@@ -172,9 +182,20 @@ python scripts/collect_results.py runs/full/cifar10 --csv results/cifar10.csv
   The JVP uses forward-mode AD (`torch.func.jvp`, with plain attention kernels); `--cas-jvp fd` uses a finite
   difference instead.
 * **Teleportation** moves the initial noise with the exact Gaussian flow from the model's largest noise level to
-  the selected level, then runs the solver. **Gaussian-optimised time steps** fit the two parameters of the
-  schedule family of Hurault et al. by the exact Frechet distance that the solver reaches on the Gaussian model
-  (`scripts/optimize_schedule.py`).
+  the selected level, then runs the solver on a fresh grid of the same family from that level, as
+  `edm_analytical_massprod_O2.py` of github.com/Animadversio/GaussianTeleportationDiffusion (whose `edm_x_t_traj` is
+  `GaussianModel.flow`). The official code runs EDM's Heun after the jump; we pair it with DPM-Solver++(2M).
+* **Gaussian-optimised time steps** use the schedule family of Hurault et al. (`theory.generalized_sigma` of
+  github.com/samuro95/diffusion-discretization-error, checked in `tests/test_conventions.py`, on their uniform time
+  grid ending at 0). The authors fix `c = 0.006` and vary beta for Euler-Maruyama with 100 steps; we choose
+  `(c, beta)` per NFE by the exact Frechet distance that the solver reaches on the Gaussian model of the data
+  (`scripts/optimize_schedule.py`), which extends their criterion to few-step solvers.
+* **Guidance baselines.** Autoguidance is EDM2's `ref_Dx.lerp(Dx, g)` with its FID preset (`g = 1.7`, tuned for 32
+  Heun steps) and, as a second row, `g` selected on held-out seeds at each NFE. CFG with an interval uses the
+  interval and weight selected jointly from the published intervals of Kynkaanniemi et al. (2024), Table 1
+  (`cli.CFG_INTERVAL_PRESETS`, noise levels sigma in (lo, hi], with sigma = (1 - t) / t on flow models) and
+  weights 1.5-4; the authors grid-searched both for each model. CFG on SiT acts on the first 3 latent channels, as
+  SiT's `forward_with_cfg`. PAG replaces the attention matrix of the selected blocks by the identity.
 * **Metrics.** Inception-v3 TorchScript features (StyleGAN2-ADA / EDM), FID with EDM's formula; DINOv2 ViT-L/14
   with EDM2's preprocessing (`GCGG_DINOV2_TF32=0` for strict float32 instead of TF32 matrix products, which are
   about 8x faster); precision / recall with k = 3 on Inception features against 50k reference images (the 10k

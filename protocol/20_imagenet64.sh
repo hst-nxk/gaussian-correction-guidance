@@ -2,7 +2,9 @@
 # ImageNet-64 study with EDM2-S (Appendix H), GC with the class-conditional full-covariance Gaussian (d = 12288).
 #   Unguided EDM2-S (FID preset, EMA 0.075): seven solvers with and without GC and the baselines.
 #   Guidance at equal NFE: GG (w = 0.1 on t in [0.1, 0.7]) alone / with GC / with AREX, mean guidance, PAG, and
-#   autoguidance (EDM2's FID preset: S at EMA 0.045 guided by XS at EMA 0.110, scale 1.7), each with and without GC.
+#   autoguidance (EDM2's FID preset: S at EMA 0.045 guided by XS at EMA 0.110, scale 1.7, and the
+#   scale selected on held-out seeds), each with and without GC.  Baseline weights are selected without and with GC
+#   separately (protocol/01_prepare_imagenet64.sh).
 # One seed set by default (SEEDSETS_LARGE="0 1 2" for three).  Run protocol/01_prepare_imagenet64.sh first.
 source "$(dirname "$0")/lib.sh"
 SEEDSETS=$SEEDSETS_LARGE
@@ -15,7 +17,8 @@ P=$PROF/img64_s
 R=$RUNS/img64/s
 OPT=schedules/img64_dpmpp2m
 need $REF stats/img64.pt $P.pt ${P}_rho_ab2.json ${P}_gg.pt ${P}_gg_rho_ab2.json ${P}_tele.json ${P}_cas.json \
-     ${P}_mg.json ${P}_pag.json stats/addim_img64_s.json ${P}_addim.json ${P}_unipc.json
+     ${P}_mg.json ${P}_mg_gc.json ${P}_pag.json ${P}_pag_gc.json ${P}_autog.json ${P}_autog_gc.json \
+     stats/addim_img64_s.json ${P}_addim.json ${P}_unipc.json
 jobs_begin img64
 
 for n in $NFES; do
@@ -40,9 +43,9 @@ for n in $NFES; do
     job $REF $R/arex-ab2+gg_nfe$n     $MODEL $ST --solver arex --arex-scheme ab2 --nfe $n $GG --profile ${P}_gg.pt \
         --arex-rho-from ${P}_gg_rho_ab2.json
     job $REF $R/dpmpp2m+mg_nfe$n      $MODEL $ST --solver dpmpp2m --nfe $n $MGI --select-from ${P}_mg.json
-    job $REF $R/dpmpp2m+gc+mg_nfe$n   $MODEL $ST --solver dpmpp2m --nfe $n --gc $MGI --select-from ${P}_mg.json
+    job $REF $R/dpmpp2m+gc+mg_nfe$n   $MODEL $ST --solver dpmpp2m --nfe $n --gc $MGI --select-from ${P}_mg_gc.json
     job $REF $R/dpmpp2m+pag_nfe$n     $MODEL $ST --solver dpmpp2m --nfe $n --select-from ${P}_pag.json
-    job $REF $R/dpmpp2m+gc+pag_nfe$n  $MODEL $ST --solver dpmpp2m --nfe $n --gc --select-from ${P}_pag.json
+    job $REF $R/dpmpp2m+gc+pag_nfe$n  $MODEL $ST --solver dpmpp2m --nfe $n --gc --select-from ${P}_pag_gc.json
 done
 
 # autoguidance (EDM2 FID preset); GC and GG act on the autoguided denoiser
@@ -54,6 +57,9 @@ for n in $NFES; do
         job $REF $RA/${s}+gc_nfe$n $AG $ST --solver $s --nfe $n --gc
     done
     job $REF $RA/dpmpp2m+gc+gg_nfe$n $AG $ST --solver dpmpp2m --nfe $n --gc $GG
+    # the scale selected on held-out seeds for this NFE, without and with GC
+    job $REF $RA/dpmpp2m+autogsel_nfe$n    $AG $ST --solver dpmpp2m --nfe $n --select-from ${P}_autog.json
+    job $REF $RA/dpmpp2m+gc+autogsel_nfe$n $AG $ST --solver dpmpp2m --nfe $n --gc --select-from ${P}_autog_gc.json
 done
 
 # GG weight on ImageNet-64 (NFE 5 and 10, first seed set)

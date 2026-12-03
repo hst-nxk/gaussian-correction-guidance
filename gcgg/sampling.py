@@ -35,6 +35,8 @@ class Method:
     cas_block: int = 8                # CAS: ConvDCT block size
     cas_first_var: float = 0.1        # CAS: fixed variance of the first step (reference default; 0 = off)
     cas_jvp: str = "auto"             # CAS: autograd (torch.func.jvp) | fd (one-sided finite difference) | auto
+    deis_time: str = "auto"           # DEIS basis time: vp (tAB) | flow | s (rho-AB) | auto (vp on EDM models, flow on
+                                      # flow-matching models, s otherwise)
     grid_end: str = "auto"            # auto (grid_spec) | zero | smin (ablation of the convention, EDM grids)
     final_mean: bool = False          # aDDIM / CAS: the last step uses the posterior mean D (plain DDIM) instead of
                                       # the inflated / sampled update of the paper (held-out choice, see solvers.py)
@@ -54,6 +56,8 @@ class Method:
             t += f"-eta{self.eta:g}"
         if self.solver == "cas":
             t += f"-b{self.cas_block}-v{self.cas_first_var:g}"
+        if self.solver == "deis" and self.deis_time != "auto":
+            t += f"-{self.deis_time}"
         if self.solver in ("addim", "cas") and self.final_mean:
             t += "-fmean"
         if self.gc:
@@ -74,14 +78,14 @@ class Method:
 
 
 # Variance-exploding (EDM / EDM2) models: the grid each solver is run on when --grid is not given, as in the authors'
-# code and published EDM results.  DPM-Solver++ and UniPC: uniform logSNR (DPM-Solver-v3, Table 1, and Zhou et al.
-# 2024 for both); the others: EDM's rho = 7 polynomial.  Every solver except Heun and CAB integrates N intervals from
+# code and published EDM results (DPM-Solver-v3, Table 1; diff-sampler, README, 'General Settings').  DPM-Solver++
+# and UniPC: uniform logSNR; DEIS: tAB on quadratic VP time steps; the others: EDM's rho = 7 polynomial.  Every solver except Heun and CAB integrates N intervals from
 # s_max to s_min and returns y(s_min) (no denoising step; schedules.py, end='smin').  Heun as in the Heun baseline of
 # the DPM-Solver-v3 code (codebases/edm/samplers/heun.py), which produced its published EDM numbers: an even budget
 # of 2N NFE is N Heun steps to s_min; an odd budget 2N + 1 adds EDM's final Euler step to 0 (EDM's own sampler).
 # CAB keeps its official grid (cab_edm, ends at 0).  Flow-matching and DDPM models use their own grid, which ends at
 # s = 0 (t = 1).
-VE_GRID = {"dpmpp2m": "logsnr", "dpmpp3m": "logsnr", "unipc": "logsnr"}
+VE_GRID = {"dpmpp2m": "logsnr", "dpmpp3m": "logsnr", "unipc": "logsnr", "deis": "vp_time"}
 ZERO_END = ("cab",)
 
 
@@ -90,13 +94,24 @@ def grid_spec(model, method):
     if model.prior == "ve" and model.default_grid == "edm":
         spec = method.grid or VE_GRID.get(method.solver, "edm")
         kind = spec.partition(":")[0]
-        end = "smin" if kind in ("edm", "logsnr") and method.solver not in ZERO_END else "zero"
+        end = "smin" if kind in ("edm", "logsnr", "vp_time") and method.solver not in ZERO_END else "zero"
         if method.solver == "heun" and method.nfe % 2 == 1:
             end = "zero"
         if method.grid_end != "auto":
             end = method.grid_end
         return spec, end
     return method.grid or model.default_grid, "zero"
+
+
+def deis_options(model, method):
+    t = method.deis_time
+    if t == "auto":
+        t = "flow" if model.prior == "fm" else ("vp" if model.prior == "ve" and model.default_grid == "edm" else "s")
+    out = {"time": t}
+    if t == "vp":
+        gd = model.grid_defaults
+        out["vp"] = schedules.vp_time(gd.get("s_min", 0.002), gd.get("s_max", 80.0))
+    return out
 
 
 def build_grid(model, method):
@@ -254,6 +269,8 @@ class Sampler:
                 opts["final_mean"] = bool(m.final_mean)
             if m.solver == "heun":
                 opts["flow"] = model.prior == "fm"           # Heun in flow time t on the velocity (TorchCFM, SiT)
+            if m.solver == "deis":
+                opts.update(deis_options(model, m))
             if m.solver in ("ge", "ge2m"):
                 opts.update(gauss=self.G, center=centers)
             if m.solver in ("ddim_eta", "cas"):

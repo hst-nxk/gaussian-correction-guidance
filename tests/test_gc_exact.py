@@ -15,7 +15,8 @@ CONFIGS = [("ddim", {}), ("dpmpp2m", {}), ("dpmpp3m", {}),
            ("deis", {"order": 3}), ("ipndm", {"order": 2}), ("ipndm", {"order": 4}), ("heun", {}),
            ("cab", {"order": 2}), ("cab", {"order": 3}), ("cab", {"order": 3, "gamma": 0.0}),
            ("cab", {"order": 2, "flow_start": True}), ("cab", {"order": 3, "flow_start": True}),
-           ("heun", {"flow": True})]
+           ("heun", {"flow": True}), ("deis", {"order": 3, "time": "flow"}), ("deis", {"order": 2, "time": "flow"}),
+           ("deis", {"order": 3, "time": "vp", "vp": schedules.vp_time(0.002, 80.0)})]
 
 
 def _models():

@@ -59,6 +59,8 @@ def add_method_args(p, nfe_required=True):
     g.add_argument("--cas-first-var", type=float, default=0.1,
                    help="CAS fixed variance of the first step (the reference default; 0 = Tweedie estimate there too)")
     g.add_argument("--cas-jvp", default="auto", choices=["auto", "autograd", "fd"])
+    g.add_argument("--deis-time", default="auto", choices=["auto", "vp", "flow", "s"],
+                   help="DEIS: time of the Lagrange basis (vp = tAB on EDM models, flow on flow models, s = rho-AB)")
     g.add_argument("--final-mean", action="store_true",
                    help="aDDIM / CAS: plain DDIM (posterior mean) at the last step instead of the paper's update")
     g.add_argument("--arex-scheme", default="ab2", choices=["one", "ab2", "ab3"])
@@ -76,6 +78,8 @@ def add_method_args(p, nfe_required=True):
     h.add_argument("--mg-interval", default="")
     h.add_argument("--cfg", type=float, default=1.0, help="CFG scale (SiT convention; 1 = off)")
     h.add_argument("--cfg-interval", default="")
+    h.add_argument("--cfg-interval-preset", type=int, default=0, choices=[0] + sorted(CFG_INTERVAL_PRESETS),
+                   help="a published guidance interval (cli.CFG_INTERVAL_PRESETS); overrides --cfg-interval")
     h.add_argument("--cfg-channels", type=int, default=3, help="guided latent channels (SiT: 3; 0 = all)")
     h.add_argument("--autog", type=float, default=1.0, help="autoguidance scale (EDM2 convention; 1 = off)")
     h.add_argument("--autog-interval", default="")
@@ -83,11 +87,25 @@ def add_method_args(p, nfe_required=True):
     h.add_argument("--pag-interval", default="")
 
 
+# Guidance intervals of Kynkaenniemi et al. (2024), Table 1, as noise levels sigma in (lo, hi] (for a flow model
+# sigma = (1 - t) / t, the same signal-to-noise ratio), selected jointly with the CFG weight on held-out seeds
+# (--cfg-interval-preset k; 0 = --cfg-interval as given).  The authors grid-searched the interval for each model.
+CFG_INTERVAL_PRESETS = {
+    1: "sigma:0.34,1.02",   # DiT-XL/2 (250-step iDDPM), best FID, w = 2.5
+    2: "sigma:0.19,1.61",   # EDM2-XXL, best FID, w = 2.0
+    3: "sigma:0.28,2.90",   # EDM2-S, best FID, w = 2.1
+    4: "sigma:0.60,5.00",   # EDM2-S / XXL, best FD_DINOv2
+    5: "sigma:0.45,1.23",   # DiT-XL/2, best FD_DINOv2, w = 4.0
+}
+
+
 def set_option(a, name, v):
-    """Set a selectable option from its numeric value (select_rho.py): UniPC's variant is 1 (bh1) or 2 (bh2), boolean
-    options are 0 / 1."""
+    """Set a selectable option from its numeric value (select_rho.py): UniPC's variant is 1 (bh1) or 2 (bh2), the
+    CFG interval a key of CFG_INTERVAL_PRESETS, boolean options are 0 / 1."""
     if name == "variant":
         a.variant = {1: "bh1", 2: "bh2"}[int(round(float(v)))]
+    elif name == "cfg_interval_preset":
+        a.cfg_interval_preset = int(round(float(v)))
     else:
         setattr(a, name, float(v))
 
@@ -105,6 +123,8 @@ def method_from_args(a):
             raise ValueError(f"{a.select_from}: {len(params)} parameters but {len(best)} values")
         for name, v in zip(params, best):
             set_option(a, name, v)
+    if getattr(a, "cfg_interval_preset", 0):
+        a.cfg_interval = CFG_INTERVAL_PRESETS[int(a.cfg_interval_preset)]
     terms = []
     if a.gg:
         terms.append(Term("gg", a.gg, *parse_interval(a.gg_interval)))
@@ -126,7 +146,7 @@ def method_from_args(a):
     return Method(solver=a.solver, gc=a.gc, gc_final=a.gc_final, nfe=a.nfe, grid=a.grid, order=a.order, variant=a.variant, gamma=a.gamma,
                   eta=a.eta, prior=a.prior, teleport=a.teleport, center=a.center, arex_scheme=a.arex_scheme,
                   arex_rho=rho, arex_center=a.arex_center, addim_xvar=a.addim_xvar, cas_block=a.cas_block,
-                  cas_first_var=a.cas_first_var, cas_jvp=a.cas_jvp, final_mean=bool(a.final_mean), grid_end=a.grid_end,
+                  cas_first_var=a.cas_first_var, cas_jvp=a.cas_jvp, final_mean=bool(a.final_mean), grid_end=a.grid_end, deis_time=a.deis_time,
                   terms=terms)
 
 

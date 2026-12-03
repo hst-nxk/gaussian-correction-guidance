@@ -182,3 +182,108 @@ def test_heun_matches_dpmv3_edm_baseline(nfe):
     out = solvers.heun(den, z, sig)
     assert calls[0] == nfe
     assert torch.allclose(out, ref, rtol=1e-7, atol=1e-7), float((out - ref).abs().max())
+
+
+# ------------------------------------------ diff-sampler (github.com/zju-pi/diff-sampler @ 12513d1, diff-solvers-main)
+# The EDM-format samplers behind the CIFAR-10 table of its README (Euler, Heun, DEIS-tAB3, iPNDM-4; polynomial
+# rho = 7 grid, DEIS on time_uniform rho = 2, num_steps = NFE + 1 time points, no denoising step).
+
+def _diff_solvers():
+    base = os.path.join(ROOT, "diff-sampler", "diff-solvers-main")
+    repo_file("diff-sampler", "diff-solvers-main", "solvers.py")
+    if base not in sys.path:
+        sys.path.insert(0, base)
+    utils = importlib.import_module("solver_utils")
+    spec = importlib.util.spec_from_file_location("diff_sampler_solvers", os.path.join(base, "solvers.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod, utils
+
+
+class _DSNet:
+    def __init__(self, gmm):
+        self.gmm = gmm
+
+    def __call__(self, x, t, class_labels=None):
+        return self.gmm.denoise(x.to(torch.float64), float(t))
+
+
+
+
+def _edm_model():
+    from gcgg.models.base import DiffusionModel
+
+    class EDMLike(DiffusionModel):
+        default_grid = "edm"
+        grid_defaults = {"s_min": 0.002, "s_max": 80.0, "rho": 7.0}
+    return EDMLike("cpu")
+
+
+def _run_ours(solver, nfe, gmm, z, **kw):
+    from gcgg.sampling import Method, build_grid, deis_options
+    model = _edm_model()
+    m = Method(solver=solver, nfe=nfe, **kw)
+    sig = build_grid(model, m)
+    opts = deis_options(model, m) if solver == "deis" else {}
+    calls = [0]
+
+    def den(y, s):
+        calls[0] += 1
+        return gmm.denoise(y, s)
+    out = solvers.run(solver, den, z * sig[0], sig, **opts)
+    return out, sig, calls[0]
+
+
+@pytest.mark.parametrize("nfe", [3, 4, 5, 6, 8, 10, 15])
+def test_deis_tab3_matches_diff_sampler(nfe):
+    ds, ut = _diff_solvers()
+    gmm = random_mixture(d=4, seed=41)
+    z = torch.randn(5, 4, generator=torch.Generator().manual_seed(8), dtype=torch.float64)
+    old = torch.get_default_dtype()
+    torch.set_default_dtype(torch.float64)
+    try:
+        t_steps = ut.get_schedule(nfe + 1, 0.002, 80.0, schedule_type="time_uniform", schedule_rho=2)
+        C = ut.get_deis_coeff_list(t_steps, 3, deis_mode="tab")
+        ref = ds.deis_sampler(_DSNet(gmm), z, num_steps=nfe + 1, max_order=3, coeff_list=C, t_steps=t_steps)
+    finally:
+        torch.set_default_dtype(old)
+    out, sig, calls = _run_ours("deis", nfe, gmm, z, order=3)
+    assert calls == nfe
+    assert np.allclose(sig, t_steps.numpy(), rtol=1e-6)
+    # their weights are a 10^4-point Riemann sum, ours 64-point Gauss-Legendre
+    assert torch.allclose(out, ref, rtol=2e-3, atol=2e-3), float((out - ref).abs().max())
+
+
+@pytest.mark.parametrize("nfe", [3, 4, 5, 6, 8, 10, 15])
+@pytest.mark.parametrize("solver,fn", [("ipndm", "ipndm_sampler"), ("ddim", "euler_sampler")])
+def test_ipndm_and_euler_match_diff_sampler(nfe, solver, fn):
+    ds, ut = _diff_solvers()
+    gmm = random_mixture(d=4, seed=42)
+    z = torch.randn(5, 4, generator=torch.Generator().manual_seed(9), dtype=torch.float64)
+    old = torch.get_default_dtype()
+    torch.set_default_dtype(torch.float64)
+    try:
+        ref = getattr(ds, fn)(_DSNet(gmm), z, num_steps=nfe + 1, sigma_min=0.002, sigma_max=80.0,
+                              schedule_type="polynomial", schedule_rho=7, max_order=4)
+    finally:
+        torch.set_default_dtype(old)
+    out, _, calls = _run_ours(solver, nfe, gmm, z, order=4 if solver == "ipndm" else 0)
+    assert calls == nfe
+    assert torch.allclose(out, ref, rtol=1e-8, atol=1e-8), float((out - ref).abs().max())
+
+
+@pytest.mark.parametrize("nfe", [4, 6, 8, 10, 20])
+def test_heun_matches_diff_sampler(nfe):
+    ds, ut = _diff_solvers()
+    gmm = random_mixture(d=4, seed=43)
+    z = torch.randn(5, 4, generator=torch.Generator().manual_seed(10), dtype=torch.float64)
+    old = torch.get_default_dtype()
+    torch.set_default_dtype(torch.float64)
+    try:
+        ref = ds.heun_sampler(_DSNet(gmm), z, num_steps=nfe // 2 + 1, sigma_min=0.002, sigma_max=80.0,
+                              schedule_type="polynomial", schedule_rho=7)
+    finally:
+        torch.set_default_dtype(old)
+    out, _, calls = _run_ours("heun", nfe, gmm, z)
+    assert calls == nfe
+    assert torch.allclose(out, ref, rtol=1e-8, atol=1e-8), float((out - ref).abs().max())
