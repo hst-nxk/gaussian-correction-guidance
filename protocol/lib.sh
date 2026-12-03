@@ -14,6 +14,9 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT"
 export PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}"
+# downloads of torch.hub (DINOv2) and Hugging Face (SD-VAE, DDPM) stay inside the project, not in a shared ~/.cache
+export TORCH_HOME=${TORCH_HOME:-$ROOT/.cache/torch}
+export HF_HOME=${HF_HOME:-$ROOT/.cache/huggingface}
 
 if [ "${QUICK:-0}" = 1 ]; then
     NFES=${NFES:-"5 10"}
