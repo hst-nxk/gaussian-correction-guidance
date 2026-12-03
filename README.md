@@ -1,0 +1,156 @@
+# gcgg: Gaussian correction and Gaussian guidance for few-step diffusion and flow sampling
+
+Code for the full-scale study of the paper (Appendix H, "Protocol for Full-Scale Evaluation").
+
+**Gaussian correction (GC)** splits the denoiser into the Wiener denoiser of a Gaussian fitted to the data and a
+remainder, `D = D_G + N`. It propagates the Gaussian part with its exact flow and integrates only the remainder
+with the base solver's weights (Algorithm 1). **Gaussian guidance (GG)** guides against `D_G`:
+`D + w (D - D_G)` on an interval of noise levels. Both work with any pretrained diffusion or flow model and any
+linear multistep or Runge-Kutta solver, and need no training.
+
+```
+gcgg/            the package
+  gaussian.py    Gaussian models: full, low-rank (+ isotropic tail), diagonal, isotropic, DCT x colour (stationary)
+  solvers.py     DDIM, DPM-Solver++(2M/3M), UniPC, DEIS, iPNDM, Heun, CAB, aDDIM, GE, DDIM-eta, CAS; GC for all
+  arex.py        AREX (Lin et al., 2026), ported from the official code (residual profile, AREX-C)
+  guidance.py    GG, mean guidance, CFG (with interval), autoguidance, PAG
+  models/        EDM, EDM2, SiT-XL/2, TorchCFM, DDPM (diffusers); one denoiser interface D(y, s)
+  metrics.py     FID / IS (Inception TorchScript), FD_DINOv2, precision / recall
+  sampling.py    one method configuration -> samples; runner.py: rank files with feature statistics
+scripts/         sample, evaluate, fit_gaussian, make_ref_stats, measure_profile, select_rho, calibrate_addim,
+                 optimize_schedule, run_dpmv3, gmm_gc_error, collect_results, run_queue
+protocol/        the study as job lists (see below)
+tests/           CPU tests (exactness of GC, convergence orders, equivalence with official implementations)
+```
+
+## Setup
+
+```bash
+# Python >= 3.9 and a CUDA build of PyTorch >= 2.1 (developed with 2.5.1)
+pip install -r requirements.txt
+bash setup_third_party.sh          # EDM, EDM2, SiT, TorchCFM 1.0.4, DPM-Solver-v3 at pinned commits
+bash download_checkpoints.sh       # [all|cifar|img64|sit]: checkpoints into ckpt/, references into refs/
+python -m pytest -q tests          # CPU, about 30 s
+```
+
+Manual steps:
+
+* **DPM-Solver-v3** needs the authors' empirical model statistics. Download the folder
+  `edm-cifar10-32x32-uncond-vp` from [their Google Drive](https://drive.google.com/drive/folders/1sWq-htX9c3Xdajmo1BG-QvkbaeVtJqaq)
+  into `third_party/DPM-Solver-v3/codebases/edm/statistics/`. Without it the DPM-Solver-v3 runs are skipped.
+* **ImageNet** (ImageNet-64 and SiT): the training images in class folders (`n01440764/...`), passed as
+  `IMAGENET=/path/to/train`. Images are center-cropped and resized as in ADM / EDM2.
+* **No internet on the GPU nodes**: pre-fetch the DINOv2 detector and the SD-VAE once:
+  ```bash
+  python -c "import torch; torch.hub.load('facebookresearch/dinov2:main', 'dinov2_vitl14', trust_repo=True)"
+  python -c "from diffusers.models import AutoencoderKL; AutoencoderKL.from_pretrained('stabilityai/sd-vae-ft-mse')"
+  ```
+  CIFAR-10 is downloaded by torchvision into `data/` (`DATA=...` to change).
+
+## Running the study
+
+Each protocol script writes a job file (one line per run and seed set: `sample.py`, then `evaluate.py`) and runs
+it with `scripts/run_queue.py`, one job per GPU at a time. All scripts skip finished work, so they can be rerun
+after an interruption. Logs are in `logs/`, runs in `runs/<study>/`, tables in `results/`.
+
+```bash
+export IMAGENET=/data/imagenet/train
+# 1) pipeline check (NFE 5 and 10, one seed set of 10k samples, 2.5k held-out samples): a few GPU-hours
+QUICK=1 bash protocol/00_prepare_cifar10.sh && QUICK=1 bash protocol/10_cifar10.sh
+# 2) full study
+bash protocol/00_prepare_cifar10.sh      # Gaussian fits, references, aDDIM calibration, AREX profiles, selections
+bash protocol/10_cifar10.sh              # CIFAR-10 main tables
+bash protocol/50_ablations.sh            # ablations (CIFAR-10; ImageNet-64 covariance model if prepared)
+bash protocol/60_gmm.sh                  # Gaussian mixtures with exact denoisers (CPU)
+bash protocol/01_prepare_imagenet64.sh && bash protocol/20_imagenet64.sh
+bash protocol/02_prepare_sit256.sh     && bash protocol/30_sit256.sh
+```
+
+Settings (environment variables, see `protocol/lib.sh`): `NFES` (default `4 5 6 8 10 15 20`), `SEEDSETS`
+(`0 1 2`: three sets of `NSAMP=50000` seeds shared by all methods), `SEEDSETS_LARGE` (`0` for ImageNet-64 and
+SiT; `0 1 2` for three sets), `GPUS`, `BATCH`, `METRICS`, `DRY=1` (write the job files only), `QUICK=1`,
+`SIT_SOLVERS`, `ANFES` (ablation budgets, default `5 10`).
+
+Job counts of the full study (`DRY=1`): CIFAR-10 1449, ablations 222 (+ 10 on ImageNet-64), ImageNet-64 258,
+SiT 329. One CIFAR-10 job (50k samples, sampling and metrics) takes 1-3 minutes on an A100. One ImageNet-64 or
+SiT job takes 10-40 minutes depending on NFE and guidance. Use `SEEDSETS_LARGE`, `NFES` or `SIT_SOLVERS` to
+trade coverage for time.
+
+### What the protocol runs (Appendix H)
+
+| | models | Gaussian model of GC |
+|---|---|---|
+| CIFAR-10 | EDM uncond-VP and cond-VP, TorchCFM OT-CFM | full covariance (d = 3072) |
+| ImageNet-64 | EDM2-S (FID preset), EDM2-S + XS autoguidance (FID preset) | class means, within-class full covariance (d = 12288) |
+| ImageNet-256 | SiT-XL/2 on SD-VAE latents, without guidance and with CFG 1.5 | class means, within-class full covariance (d = 4096) |
+
+* **Solvers** with and without GC: DDIM, DPM-Solver++(2M), (3M), UniPC (bh2, order 3), DEIS (order 3),
+  iPNDM (order 4), EDM Heun, at 4, 5, 6, 8, 10, 15, 20 NFE, on each model's default time steps
+  (EDM rho = 7 from 80 to 0.002; uniform in t from 1e-3 for flow models).
+* **Baselines**: AREX-AB2/AB3 with the residual profile and rho selected on held-out seeds (AREX-C with CFG), CAB,
+  DPM-Solver-v3 (official code and statistics, EDM uncond-VP), aDDIM (calibrated x_var), covariance-aware sampling
+  (CAS), analytical teleportation (level selected on held-out seeds), Gaussian-optimised time steps.
+* **Guidance at equal NFE**: GG (`w = 0.1` on `t in [0.1, 0.7]`, fixed) alone, with GC and with AREX; mean
+  guidance, PAG, CFG with an interval (scale) and autoguidance (EDM2 preset). The weights of the baselines are
+  selected on held-out seeds; GG keeps the fixed setting, so the comparison is conservative for GG.
+* **Ablations**: covariance model (isotropic, diagonal, DCT, low-rank k in {64, 256, 1024}, full), number of
+  fitting images (500, 2000, 10000, 50000 with flips), Gaussian start, GG weight and interval, GC with stochastic
+  DDIM, correction of the final step, logSNR time steps, class-conditional vs unconditional Gaussian; GMMs.
+* **Metrics**: FID (50k samples), FD_DINOv2, Inception score, precision and recall (k = 3), NFE, network forward
+  passes and wall-clock time per sample (network vs solver overhead).
+* **Not implemented**: SAG (self-attention guidance).
+
+## Single runs
+
+```bash
+# DPM-Solver++(2M) + GC at 5 NFE on EDM CIFAR-10, 50k samples on 8 GPUs, then the metrics
+torchrun --standalone --nproc_per_node=8 scripts/sample.py --model edm-cifar10-uncond-vp \
+    --stats stats/cifar10.pt --solver dpmpp2m --gc --nfe 5 --seeds 0-49999 --out runs/test/2m_gc_5/s0
+python scripts/evaluate.py --runs runs/test/2m_gc_5/s0 --ref refs/cifar10.pt
+# + Gaussian guidance
+... --gg 0.1 --gg-interval 0.1,0.7
+# SiT-XL/2 with CFG 1.5 and GC centred at mu_c + w (mu_c - mu)
+... --model sit-xl2-256 --stats stats/in256_latents.pt --cfg 1.5 --center cfg --solver unipc --gc --nfe 8
+# tables
+python scripts/collect_results.py runs/full/cifar10 --csv results/cifar10.csv
+```
+
+`python scripts/sample.py -h` lists every option. Model names are listed in `gcgg/models/__init__.py`.
+
+## Conventions and implementation notes
+
+* **Coordinates.** Every model is used through its denoiser in variance-exploding coordinates,
+  `D(y, s) ~ E[x | x + s eps = y]`. Flow models use `x_t = t y`, `t = 1/(1+s)`; VP models use `x = sqrt(abar) y`.
+* **Final step.** As in Algorithm 1, GC corrects every step down to the last positive noise level and the
+  output is the denoiser at that level (the step to `s = 0` is not corrected). `--gc-final` also corrects it
+  (ablation). With the Wiener denoiser every solver with GC reproduces the exact Gaussian flow
+  (`tests/test_gc_exact.py`, all solvers and covariance models, to 1e-10).
+* **Seeds.** Sample `i` uses seed `i` for its initial noise (and label `i mod K` for class-conditional models),
+  so all methods share the noise. Parameter selection uses seeds from 1,000,000; AREX profiles from 23,000,000.
+* **NFE.** One NFE is one call of the (guided) denoiser: CFG, autoguidance and PAG need two network passes per
+  NFE (recorded as forward passes per sample). Heun uses `2N - 1` NFE for `N` steps. CAS uses two NFE per step
+  (the denoiser and one Jacobian-vector product, as counted by its authors).
+* **AREX** follows the official code (surrogate, residual profile on 50 Euler steps with 2048 samples, AB2/AB3
+  quadrature, extrapolated profile, AREX-C calibration); `tests/test_equivalence.py` checks it against a copy of
+  the official functions.
+* **DPM-Solver-v3** runs the official sampler and statistics (`scripts/run_dpmv3.py`); **CAB** follows the
+  official EDM implementation (Euler, AB2, then AB-p with the defect correction; `cab_edm` time steps).
+* **aDDIM** uses `x_var(s)` calibrated on training images (`scripts/calibrate_addim.py`, eta = 0.75).
+* **CAS** (Schioppa et al., 2026) follows the reference code of their Appendix C: DDIM with the data prediction
+  replaced by a sample of `N(D, s^2 dD/dy)`, one Hutchinson probe through a JVP, variances per ConvDCT (8 x 8)
+  frequency averaged over channels, and the fixed variance 0.1 at the first step (their default; selected
+  against the Tweedie estimate on held-out seeds); the weak guidance terms are held fixed in the JVP (their
+  stop-gradient).
+  The JVP uses forward-mode AD (`torch.func.jvp`, with plain attention kernels); `--cas-jvp fd` uses a finite
+  difference instead.
+* **Teleportation** moves the initial noise with the exact Gaussian flow from the model's largest noise level to
+  the selected level, then runs the solver. **Gaussian-optimised time steps** fit the two parameters of the
+  schedule family of Hurault et al. by the exact Frechet distance that the solver reaches on the Gaussian model
+  (`scripts/optimize_schedule.py`).
+* **Metrics.** Inception-v3 TorchScript features (StyleGAN2-ADA / EDM), FID with EDM's formula; DINOv2 ViT-L/14
+  with EDM2's preprocessing (`GCGG_DINOV2_TF32=0` for strict float32 instead of TF32 matrix products, which are
+  about 8x faster); precision / recall with k = 3 on Inception features against 50k reference images (the 10k
+  ADM reference batch on ImageNet-256). References: EDM's CIFAR-10 statistics, EDM2's ImageNet-64 statistics, the ADM
+  ImageNet-256 batch; the missing DINOv2 statistics are computed from the training images.
+* **Precision.** Gaussian statistics and feature statistics are accumulated in float64; TF32 is off during
+  sampling. SiT runs in bf16 autocast (as AREX), the DDPM model in fp16, EDM / EDM2 in their native precision.

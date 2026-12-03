@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# ImageNet-64 (EDM2-S) preparation for protocol/20_imagenet64.sh.  Needs IMAGENET=/path/to/imagenet/train.
+#   Gaussian model (1.28M images and flips, d = 12288, class means and within-class covariance), references,
+#   Gaussian-optimised time steps; GPU queue: aDDIM calibration, AREX profiles and rho, held-out selection of the
+#   teleportation level, CAS first-step variance, mean-guidance and PAG weights (2.5k held-out samples).
+source "$(dirname "$0")/lib.sh"
+need_imagenet
+need ckpt/inception-2015-12-05.pt refs/img64.pkl ckpt/edm2-img64-s-1073741-0.075.pkl
+
+[ -f stats/img64.pt ] || now python scripts/fit_gaussian.py --data folder:$IMAGENET --resolution 64 --flip \
+    --out stats/img64.pt
+[ -f refs/img64.pt ] || now python scripts/make_ref_stats.py --from-edm2-pkl refs/img64.pkl --data folder:$IMAGENET \
+    --resolution 64 --pool-images 50000 --out refs/img64.pt
+now python scripts/optimize_schedule.py --stats stats/img64.pt --solver dpmpp2m --nfes $NFE_LIST --s-max 80 \
+    --s-min 0.002 --prior ve --out schedules/img64_dpmpp2m
+
+REF=refs/img64.pt
+ST="--stats stats/img64.pt"
+GG="--gg 0.1 --gg-interval 0.1,0.7"
+SEL="python scripts/select_rho.py --nfes $NFE_LIST --sel-seeds $SELSEEDS_LARGE --ref $REF $ST"
+MODEL="--model edm2-img64-s"
+P=$PROF/img64_s
+jobs_begin prep_img64
+raw "[ -f stats/addim_img64_s.json ] || python scripts/calibrate_addim.py $MODEL --data folder:$IMAGENET" \
+    "--resolution 64 --out stats/addim_img64_s.json"
+raw "( [ -f $P.pt ] || python scripts/measure_profile.py $MODEL $ST --out $P.pt )" \
+    "&& ( [ -f ${P}_rho_ab2.json ] || $SEL $MODEL --solver arex --arex-scheme ab2 --profile $P.pt" \
+    "--out ${P}_rho_ab2.json )"
+raw "( [ -f ${P}_gg.pt ] || python scripts/measure_profile.py $MODEL $ST $GG --out ${P}_gg.pt )" \
+    "&& ( [ -f ${P}_gg_rho_ab2.json ] || $SEL $MODEL $GG --solver arex --arex-scheme ab2 --profile ${P}_gg.pt" \
+    "--out ${P}_gg_rho_ab2.json )"
+raw "[ -f ${P}_tele.json ] || $SEL $MODEL --solver dpmpp2m --param teleport --values 2,5,10,20,40 --out ${P}_tele.json"
+raw "[ -f ${P}_cas.json ] || $SEL $MODEL --solver cas --param cas_first_var --values 0,0.1 --out ${P}_cas.json"
+raw "[ -f ${P}_mg.json ] || $SEL $MODEL --solver dpmpp2m --gc --mg-interval 0.1,0.7 --param mg" \
+    "--values 0.05,0.1,0.2,0.4 --out ${P}_mg.json"
+raw "[ -f ${P}_pag.json ] || $SEL $MODEL --solver dpmpp2m --gc --param pag --values 0.25,0.5,1,2 --out ${P}_pag.json"
+jobs_run

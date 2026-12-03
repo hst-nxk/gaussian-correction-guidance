@@ -1,0 +1,19 @@
+# large or generated files: never committed
+ckpt/
+third_party/
+data/
+stats/
+refs/
+runs/
+profiles/
+schedules/
+results/
+logs/
+*.pt
+*.pkl
+*.npz
+*.png
+__pycache__/
+*.pyc
+.pytest_cache/
+.ipynb_checkpoints/

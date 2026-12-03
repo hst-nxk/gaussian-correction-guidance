@@ -1,0 +1,145 @@
+"""Command-line options shared by the scripts (model, Gaussian model, method, guidance) and the loaders."""
+import json
+import os
+
+import torch
+
+from . import gaussian
+from .guidance import Term, parse_interval
+from .models import load_model
+from .sampling import Method
+
+
+def add_model_args(p):
+    g = p.add_argument_group("model")
+    g.add_argument("--model", required=True, help="see gcgg/models/__init__.py")
+    g.add_argument("--ckpt-dir", default="ckpt")
+    g.add_argument("--third-party", default="third_party")
+    g.add_argument("--precision", default=None, choices=[None, "fp32", "bf16", "fp16"],
+                   help="network precision of SiT / DDPM (default: bf16 for SiT, fp16 for DDPM)")
+    g.add_argument("--vae", default="mse", choices=["mse", "ema"], help="SD VAE of SiT (AREX used mse)")
+    g.add_argument("--vae-path", default=None, help="local diffusers directory of the VAE")
+    g.add_argument("--pag-layers", default="13", help="SiT blocks perturbed by PAG (comma list)")
+    g.add_argument("--pag-blocks", default="8x8", help="EDM2 blocks perturbed by PAG (substrings of block names)")
+    g.add_argument("--gnet", default=None, help="guiding model of autoguidance (a model name)")
+    g.add_argument("--labels", default="balanced", help="balanced (seed %% K) | random (EDM2 convention) | <class>")
+
+
+def add_gauss_args(p):
+    g = p.add_argument_group("Gaussian model")
+    g.add_argument("--stats", default=None, help="statistics file of scripts/fit_gaussian.py")
+    g.add_argument("--gauss", default="full", choices=["full", "lowrank", "diag", "iso", "dct"])
+    g.add_argument("--rank", type=int, default=None, help="rank of the low-rank model")
+    g.add_argument("--gauss-cond", default="auto", choices=["auto", "yes", "no"],
+                   help="class means + within-class covariance (auto: for class-conditional models if available)")
+    g.add_argument("--center", default="auto", choices=["auto", "mean", "class", "cfg"],
+                   help="center of the surrogate and of GG: class mean if available (auto), data mean, class mean, "
+                        "or the CFG-extrapolated mean mu_c + w (mu_c - mu)")
+
+
+def add_method_args(p, nfe_required=True):
+    g = p.add_argument_group("method")
+    g.add_argument("--solver", default="dpmpp2m",
+                   help="ddim dpmpp2m dpmpp3m unipc deis ipndm heun cab addim ge ge2m ddim_eta cas arex")
+    g.add_argument("--gc", action="store_true", help="Gaussian correction")
+    g.add_argument("--gc-final", action="store_true", help="also correct the final step to s = 0 (ablation)")
+    g.add_argument("--nfe", type=int, required=nfe_required, default=None)
+    g.add_argument("--grid", default="", help="schedules.make spec, e.g. edm, logsnr, uniform_t, quad, cab_edm, "
+                                              "'hurault:c=0.006,beta=7', list:<json>; default: the model's grid")
+    g.add_argument("--order", type=int, default=0)
+    g.add_argument("--variant", default="bh2", choices=["bh1", "bh2"])
+    g.add_argument("--gamma", type=float, default=0.9, help="CAB defect-correction weight")
+    g.add_argument("--eta", type=float, default=1.0, help="DDIM-eta")
+    g.add_argument("--prior", default="model", choices=["model", "gauss"])
+    g.add_argument("--teleport", type=float, default=0.0, help="noise level reached by the exact Gaussian flow")
+    g.add_argument("--addim-xvar", default="", help="json of calibrate_addim.py (default: analytic x_var)")
+    g.add_argument("--cas-block", type=int, default=8, help="CAS ConvDCT block size")
+    g.add_argument("--cas-first-var", type=float, default=0.1,
+                   help="CAS fixed variance of the first step (the reference default; 0 = Tweedie estimate there too)")
+    g.add_argument("--cas-jvp", default="auto", choices=["auto", "autograd", "fd"])
+    g.add_argument("--arex-scheme", default="ab2", choices=["one", "ab2", "ab3"])
+    g.add_argument("--arex-rho", type=float, default=0.2)
+    g.add_argument("--arex-rho-from", default="", help="json of select_rho.py: the rho selected for this NFE")
+    g.add_argument("--select-from", default="", help="json of select_rho.py --param P: sets option P to the value "
+                                                     "selected for this NFE (teleport, cas_first_var, ...)")
+    g.add_argument("--arex-center", default="fixed", choices=["fixed", "alpha"])
+    g.add_argument("--profile", default="", help="file of measure_profile.py: residual profile (and alpha for AREX-C)")
+    g.add_argument("--arex-no-phi", action="store_true", help="AREX without the profile weights (alpha still read)")
+    h = p.add_argument_group("guidance (weights w: D + w (D - D_weak); scales: 1 + w)")
+    h.add_argument("--gg", type=float, default=0.0, help="Gaussian guidance weight")
+    h.add_argument("--gg-interval", default="", help="t_lo,t_hi in flow-matching time t = 1/(1+s), or sigma:lo,hi")
+    h.add_argument("--mg", type=float, default=0.0, help="mean guidance weight")
+    h.add_argument("--mg-interval", default="")
+    h.add_argument("--cfg", type=float, default=1.0, help="CFG scale (SiT convention; 1 = off)")
+    h.add_argument("--cfg-interval", default="")
+    h.add_argument("--cfg-channels", type=int, default=3, help="guided latent channels (SiT: 3; 0 = all)")
+    h.add_argument("--autog", type=float, default=1.0, help="autoguidance scale (EDM2 convention; 1 = off)")
+    h.add_argument("--autog-interval", default="")
+    h.add_argument("--pag", type=float, default=0.0, help="PAG weight")
+    h.add_argument("--pag-interval", default="")
+
+
+def method_from_args(a):
+    if getattr(a, "select_from", ""):
+        with open(a.select_from) as f:
+            sel = json.load(f)
+        if str(a.nfe) not in sel["best"]:
+            raise ValueError(f"{a.select_from} has no selection for NFE {a.nfe}")
+        setattr(a, sel["param"], float(sel["best"][str(a.nfe)]))
+    terms = []
+    if a.gg:
+        terms.append(Term("gg", a.gg, *parse_interval(a.gg_interval)))
+    if a.mg:
+        terms.append(Term("mean", a.mg, *parse_interval(a.mg_interval)))
+    if a.cfg != 1.0:
+        terms.append(Term("cfg", a.cfg - 1.0, *parse_interval(a.cfg_interval), channels=a.cfg_channels or None))
+    if a.autog != 1.0:
+        terms.append(Term("auto", a.autog - 1.0, *parse_interval(a.autog_interval)))
+    if a.pag:
+        terms.append(Term("pag", a.pag, *parse_interval(a.pag_interval)))
+    rho = a.arex_rho
+    if a.arex_rho_from:
+        with open(a.arex_rho_from) as f:
+            sel = json.load(f)
+        rho = float(sel["rho"][str(a.nfe)])
+    return Method(solver=a.solver, gc=a.gc, gc_final=a.gc_final, nfe=a.nfe, grid=a.grid, order=a.order, variant=a.variant, gamma=a.gamma,
+                  eta=a.eta, prior=a.prior, teleport=a.teleport, center=a.center, arex_scheme=a.arex_scheme,
+                  arex_rho=rho, arex_center=a.arex_center, addim_xvar=a.addim_xvar, cas_block=a.cas_block,
+                  cas_first_var=a.cas_first_var, cas_jvp=a.cas_jvp, terms=terms)
+
+
+def load_from_args(a, device):
+    """(model, G, gnet, profile, alpha) for the parsed options."""
+    kw = {"precision": a.precision, "vae": a.vae, "vae_path": a.vae_path,
+          "pag_layers": [int(v) for v in a.pag_layers.split(",") if v != ""],
+          "pag_blocks": tuple(v for v in a.pag_blocks.split(",") if v)}
+    model = load_model(a.model, a.ckpt_dir, a.third_party, device, **kw)
+    gnet = load_model(a.gnet, a.ckpt_dir, a.third_party, device, **kw) if a.gnet else None
+    G = None
+    if a.stats:
+        st = gaussian.load_stats(a.stats)
+        cond = {"yes": True, "no": False}.get(a.gauss_cond, bool(model.num_classes) and st.get("within") is not None)
+        G = gaussian.build(st, kind=a.gauss, cond=cond, rank=a.rank, device=device)
+        if tuple(st["shape"]) != tuple(model.shape):
+            raise ValueError(f"statistics of shape {st['shape']} do not match the model's {model.shape}")
+        del st
+    profile, alpha = None, None
+    if getattr(a, "profile", ""):
+        profile = torch.load(a.profile, map_location="cpu", weights_only=False)
+        alpha = profile.get("alpha")
+        if getattr(a, "arex_no_phi", False):
+            profile = None
+        for k in ("gauss", "rank", "cond"):
+            if profile is None:
+                break
+            want = {"gauss": a.gauss, "rank": a.rank, "cond": None if G is None else G.class_means is not None}[k]
+            if k in profile and profile[k] != want:
+                print(f"warning: the profile was measured with {k}={profile[k]}, now {k}={want}", flush=True)
+    return model, G, gnet, profile, alpha
+
+
+def gauss_desc(a, G):
+    if G is None:
+        return None
+    return {"stats": os.path.basename(a.stats), "kind": a.gauss, "rank": a.rank,
+            "cond": G.class_means is not None, "center": a.center}

@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Ablations of Appendix H on CIFAR-10 (EDM uncond-VP; class-conditional Gaussian on cond-VP) and, if prepared,
+# the covariance model on ImageNet-64.  ANFES="5 10" (default) sets the NFE budgets.
+#   covariance model of GC (isotropic, diagonal, DCT, low-rank k in {64, 256, 1024}, full), number of fitting
+#   images, Gaussian start, GG weight and interval, GC with stochastic DDIM, correction of the final step,
+#   logSNR time steps, class-conditional vs unconditional Gaussian.
+source "$(dirname "$0")/lib.sh"
+ANFES=${ANFES:-"5 10"}
+REF=refs/cifar10.pt
+ST="--stats stats/cifar10.pt"
+need $REF stats/cifar10.pt
+jobs_begin ablations
+
+MODEL="--model edm-cifar10-uncond-vp"
+R=$RUNS/ablations/cifar10_uvp
+for n in $ANFES; do
+    B="--solver dpmpp2m --nfe $n --gc"
+    for g in iso diag dct full; do
+        job $REF $R/cov-$g/dpmpp2m+gc_nfe$n $MODEL $ST --gauss $g $B
+    done
+    for k in 64 256 1024; do
+        job $REF $R/cov-lowrank$k/dpmpp2m+gc_nfe$n $MODEL $ST --gauss lowrank --rank $k $B
+    done
+    for m in 500 2000 10000; do
+        need stats/cifar10_n$m.pt
+        job $REF $R/fit-n$m/dpmpp2m+gc_nfe$n $MODEL --stats stats/cifar10_n$m.pt $B
+    done
+    job $REF $R/gstart/dpmpp2m_nfe$n    $MODEL $ST --solver dpmpp2m --nfe $n --prior gauss
+    job $REF $R/gstart/dpmpp2m+gc_nfe$n $MODEL $ST $B --prior gauss
+    job $REF $R/gstart/unipc+gc_nfe$n   $MODEL $ST --solver unipc --nfe $n --gc --prior gauss
+    for w in 0.05 0.1 0.2 0.3 0.5; do
+        job $REF $R/gg-w$w/dpmpp2m+gc+gg_nfe$n $MODEL $ST $B --gg $w --gg-interval 0.1,0.7
+    done
+    for iv in 0,1 0.1,1 0.2,0.6 0.3,0.9; do
+        job $REF $R/gg-t$iv/dpmpp2m+gc+gg_nfe$n $MODEL $ST $B --gg 0.1 --gg-interval $iv
+    done
+    for eta in 0.5 1; do
+        job $REF $R/sde/ddim_eta${eta}_nfe$n    $MODEL $ST --solver ddim_eta --eta $eta --nfe $n
+        job $REF $R/sde/ddim_eta${eta}+gc_nfe$n $MODEL $ST --solver ddim_eta --eta $eta --nfe $n --gc
+    done
+    for s in dpmpp2m unipc heun; do
+        job $REF $R/gc-final/${s}+gcF_nfe$n $MODEL $ST --solver $s --nfe $n --gc --gc-final
+    done
+    for s in dpmpp2m unipc; do
+        job $REF $R/grid-logsnr/${s}_nfe$n    $MODEL $ST --solver $s --nfe $n --grid logsnr
+        job $REF $R/grid-logsnr/${s}+gc_nfe$n $MODEL $ST --solver $s --nfe $n --gc --grid logsnr
+    done
+done
+
+# class-conditional model: the class-conditional Gaussian (class means, within-class covariance) vs the unconditional
+MODEL="--model edm-cifar10-cond-vp"
+R=$RUNS/ablations/cifar10_cvp
+for n in $ANFES; do
+    for c in yes no; do
+        job $REF $R/gauss-cond-$c/dpmpp2m+gc_nfe$n    $MODEL $ST --gauss-cond $c --solver dpmpp2m --nfe $n --gc
+        job $REF $R/gauss-cond-$c/dpmpp2m+gc+gg_nfe$n $MODEL $ST --gauss-cond $c --solver dpmpp2m --nfe $n --gc \
+            --gg 0.1 --gg-interval 0.1,0.7
+    done
+done
+
+# ImageNet-64: covariance model of GC (one seed set)
+if [ -f stats/img64.pt ] && [ -f refs/img64.pt ]; then
+    MODEL="--model edm2-img64-s"
+    R=$RUNS/ablations/img64_s
+    for n in $ANFES; do
+        B="--solver dpmpp2m --nfe $n --gc"
+        for g in iso diag dct; do
+            SEEDSETS=${SEEDSETS_LARGE%% *} job refs/img64.pt $R/cov-$g/dpmpp2m+gc_nfe$n $MODEL --stats stats/img64.pt \
+                --gauss $g $B
+        done
+        for k in 512 2048; do
+            SEEDSETS=${SEEDSETS_LARGE%% *} job refs/img64.pt $R/cov-lowrank$k/dpmpp2m+gc_nfe$n $MODEL \
+                --stats stats/img64.pt --gauss lowrank --rank $k $B
+        done
+    done
+fi
+
+jobs_run
+collect ablations $RUNS/ablations

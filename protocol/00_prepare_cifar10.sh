@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# CIFAR-10 preparation for protocol/10_cifar10.sh and 50_ablations.sh (run once per study; QUICK=1 for the check).
+#   CPU: Gaussian models, reference statistics, Gaussian-optimised time steps.
+#   GPU job queue: aDDIM calibration, AREX residual profiles and rho, held-out selection of the teleportation
+#   level, the CAS first-step variance and the mean-guidance weight.
+source "$(dirname "$0")/lib.sh"
+need ckpt/inception-2015-12-05.pt refs/cifar10-32x32.npz ckpt/edm-cifar10-32x32-uncond-vp.pkl \
+     ckpt/edm-cifar10-32x32-cond-vp.pkl ckpt/otcfm_cifar10_weights_step_400000.pt
+
+# Gaussian models: the 50k training images and their flips (float64); smaller fits for the ablation
+[ -f stats/cifar10.pt ] || now python scripts/fit_gaussian.py --data cifar10:$DATA --flip --out stats/cifar10.pt
+for n in 500 2000 10000; do
+    [ -f stats/cifar10_n$n.pt ] || now python scripts/fit_gaussian.py --data cifar10:$DATA --flip --max-images $n \
+        --seed 1 --out stats/cifar10_n$n.pt
+done
+# references: EDM's Inception statistics of the training set; DINOv2 statistics and the P/R pool from the data
+[ -f refs/cifar10.pt ] || now python scripts/make_ref_stats.py --from-edm-npz refs/cifar10-32x32.npz \
+    --data cifar10:$DATA --metrics dinov2 --pool-images 50000 --out refs/cifar10.pt
+# Gaussian-optimised time steps (Hurault et al.) for DPM-Solver++(2M): EDM models (VE, 80 -> 0.002), TorchCFM (fm)
+now python scripts/optimize_schedule.py --stats stats/cifar10.pt --solver dpmpp2m --nfes $NFE_LIST --s-max 80 \
+    --s-min 0.002 --prior ve --out schedules/cifar10_edm_dpmpp2m
+now python scripts/optimize_schedule.py --stats stats/cifar10.pt --solver dpmpp2m --nfes $NFE_LIST --s-max 999 \
+    --s-min 0.001 --prior fm --out schedules/cifar10_fm_dpmpp2m
+
+REF=refs/cifar10.pt
+ST="--stats stats/cifar10.pt"
+GG="--gg 0.1 --gg-interval 0.1,0.7"
+SEL="python scripts/select_rho.py --nfes $NFE_LIST --sel-seeds $SELSEEDS --ref $REF $ST"
+jobs_begin prep_cifar10
+for M in uvp cvp otcfm; do
+    case $M in
+        uvp)   MODEL="--model edm-cifar10-uncond-vp" ;;
+        cvp)   MODEL="--model edm-cifar10-cond-vp" ;;
+        otcfm) MODEL="--model cfm-cifar10-otcfm" ;;
+    esac
+    P=$PROF/cifar10_$M
+    # AREX: residual profile of the field, then rho per NFE (AB2; AB3 for the unconditional models); the same
+    # for the GG-guided field (AB2)
+    AB3=""
+    if [ $M != cvp ]; then
+        AB3="&& ( [ -f ${P}_rho_ab3.json ] || $SEL $MODEL --solver arex --arex-scheme ab3 --profile $P.pt --out ${P}_rho_ab3.json )"
+    fi
+    raw "( [ -f $P.pt ] || python scripts/measure_profile.py $MODEL $ST --out $P.pt )" \
+        "&& ( [ -f ${P}_rho_ab2.json ] || $SEL $MODEL --solver arex --arex-scheme ab2 --profile $P.pt" \
+        "--out ${P}_rho_ab2.json )" $AB3
+    raw "( [ -f ${P}_gg.pt ] || python scripts/measure_profile.py $MODEL $ST $GG --out ${P}_gg.pt )" \
+        "&& ( [ -f ${P}_gg_rho_ab2.json ] || $SEL $MODEL $GG --solver arex --arex-scheme ab2 --profile ${P}_gg.pt" \
+        "--out ${P}_gg_rho_ab2.json )"
+    # mean-guidance weight on the held-out seeds
+    raw "[ -f ${P}_mg.json ] || $SEL $MODEL --solver dpmpp2m --gc --mg-interval 0.1,0.7 --param mg" \
+        "--values 0.05,0.1,0.2,0.4 --out ${P}_mg.json"
+    if [ $M = cvp ]; then
+        continue
+    fi
+    # unconditional models: aDDIM x_var(s) calibrated on training images; held-out selection of the
+    # teleportation level and the CAS first-step variance
+    raw "[ -f stats/addim_cifar10_$M.json ] || python scripts/calibrate_addim.py $MODEL --data cifar10:$DATA" \
+        "--out stats/addim_cifar10_$M.json"
+    raw "[ -f ${P}_tele.json ] || $SEL $MODEL --solver dpmpp2m --param teleport --values 2,5,10,20,40" \
+        "--out ${P}_tele.json"
+    raw "[ -f ${P}_cas.json ] || $SEL $MODEL --solver cas --param cas_first_var --values 0,0.1 --out ${P}_cas.json"
+done
+jobs_run

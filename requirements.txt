@@ -1,0 +1,17 @@
+# Python >= 3.9 and a CUDA build of PyTorch >= 2.1 (developed with torch 2.5.1); install torch first from pytorch.org.
+torch>=2.1
+torchvision
+numpy
+scipy
+pillow
+requests            # dnnlib of the EDM / EDM2 repositories
+click
+psutil
+timm>=0.9           # SiT (PatchEmbed, Attention, Mlp)
+diffusers>=0.25     # SD-VAE of SiT, google/ddpm-cifar10-32, DPM-Solver++ equivalence test
+huggingface_hub
+safetensors
+pyarrow             # parquet data sources (optional)
+POT                 # imported by torchcfm/__init__.py (a stub is used if missing)
+gdown               # DPM-Solver-v3 EMS from Google Drive (optional)
+pytest

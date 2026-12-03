@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# SiT-XL/2 on latent ImageNet-256 (Appendix H), GC with the class-conditional latent Gaussian (d = 4096).
+#   Without guidance: seven solvers with and without GC, AREX, CAB, aDDIM, CAS, teleportation, optimised steps.
+#   CFG 1.5 (the usual FID setting): the solvers with and without GC (GC center mu_c + w (mu_c - mu)), AREX-C.
+#   Guidance at equal NFE: GG (w = 0.1 on t in [0.1, 0.7]) alone / with GC / with AREX, mean guidance, CFG with an
+#   interval, PAG; GG on top of CFG.
+# One seed set by default (SEEDSETS_LARGE="0 1 2" for three); SIT_SOLVERS restricts the solver list.
+# Run protocol/02_prepare_sit256.sh first.
+source "$(dirname "$0")/lib.sh"
+SEEDSETS=$SEEDSETS_LARGE
+SIT_SOLVERS=${SIT_SOLVERS:-"ddim dpmpp2m dpmpp3m unipc deis ipndm heun"}
+REF=refs/in256.pt
+ST="--stats stats/in256_latents.pt"
+GG="--gg 0.1 --gg-interval 0.1,0.7"
+MGI="--mg-interval 0.1,0.7"
+CFG="--cfg 1.5 --center cfg"
+MODEL="--model sit-xl2-256"
+P=$PROF/sit
+R=$RUNS/sit256
+OPT=schedules/in256_dpmpp2m
+need $REF stats/in256_latents.pt $P.pt ${P}_rho_ab2.json ${P}_cfg1.5.pt ${P}_cfg1.5_rho_ab2.json ${P}_gg.pt \
+     ${P}_gg_rho_ab2.json ${P}_tele.json ${P}_cas.json ${P}_mg.json ${P}_pag.json ${P}_cfgint.json stats/addim_sit.json
+jobs_begin sit256
+
+for n in $NFES; do
+    # without guidance
+    for s in $SIT_SOLVERS; do
+        job $REF $R/nog/${s}_nfe$n    $MODEL $ST --solver $s --nfe $n
+        job $REF $R/nog/${s}+gc_nfe$n $MODEL $ST --solver $s --nfe $n --gc
+    done
+    job $REF $R/nog/arex-ab2_nfe$n $MODEL $ST --solver arex --arex-scheme ab2 --nfe $n --profile $P.pt \
+        --arex-rho-from ${P}_rho_ab2.json
+    job $REF $R/nog/cab_nfe$n   $MODEL $ST --solver cab --nfe $n
+    job $REF $R/nog/addim_nfe$n $MODEL $ST --solver addim --nfe $n --addim-xvar stats/addim_sit.json
+    job $REF $R/nog/cas_nfe$n   $MODEL $ST --solver cas --nfe $n --select-from ${P}_cas.json
+    job $REF $R/nog/tele+dpmpp2m_nfe$n    $MODEL $ST --solver dpmpp2m --nfe $n --select-from ${P}_tele.json
+    job $REF $R/nog/tele+dpmpp2m+gc_nfe$n $MODEL $ST --solver dpmpp2m --nfe $n --gc --select-from ${P}_tele.json
+    job $REF $R/nog/opt+dpmpp2m_nfe$n     $MODEL $ST --solver dpmpp2m --nfe $n --grid list:${OPT}_nfe$n.json
+    job $REF $R/nog/opt+dpmpp2m+gc_nfe$n  $MODEL $ST --solver dpmpp2m --nfe $n --gc --grid list:${OPT}_nfe$n.json
+    # CFG 1.5
+    for s in $SIT_SOLVERS; do
+        job $REF $R/cfg1.5/${s}_nfe$n    $MODEL $ST $CFG --solver $s --nfe $n
+        job $REF $R/cfg1.5/${s}+gc_nfe$n $MODEL $ST $CFG --solver $s --nfe $n --gc
+    done
+    job $REF $R/cfg1.5/arex-c-ab2_nfe$n $MODEL $ST $CFG --solver arex --arex-scheme ab2 --arex-center alpha --nfe $n \
+        --profile ${P}_cfg1.5.pt --arex-rho-from ${P}_cfg1.5_rho_ab2.json
+    job $REF $R/cfg1.5/dpmpp2m+gc+gg_nfe$n $MODEL $ST $CFG --solver dpmpp2m --nfe $n --gc $GG
+    job $REF $R/cfg1.5/dpmpp2m+gc-classcenter_nfe$n $MODEL $ST --cfg 1.5 --center class --solver dpmpp2m --nfe $n --gc
+    # guidance at equal NFE
+    job $REF $R/guid/dpmpp2m+gg_nfe$n      $MODEL $ST --solver dpmpp2m --nfe $n $GG
+    job $REF $R/guid/dpmpp2m+gc+gg_nfe$n   $MODEL $ST --solver dpmpp2m --nfe $n --gc $GG
+    job $REF $R/guid/arex-ab2+gg_nfe$n     $MODEL $ST --solver arex --arex-scheme ab2 --nfe $n $GG \
+        --profile ${P}_gg.pt --arex-rho-from ${P}_gg_rho_ab2.json
+    job $REF $R/guid/dpmpp2m+gc+mg_nfe$n   $MODEL $ST --solver dpmpp2m --nfe $n --gc $MGI --select-from ${P}_mg.json
+    job $REF $R/guid/dpmpp2m+cfgint_nfe$n  $MODEL $ST --solver dpmpp2m --nfe $n --center cfg --cfg-interval 0.1,0.7 \
+        --select-from ${P}_cfgint.json
+    job $REF $R/guid/dpmpp2m+gc+cfgint_nfe$n $MODEL $ST --solver dpmpp2m --nfe $n --gc --center cfg \
+        --cfg-interval 0.1,0.7 --select-from ${P}_cfgint.json
+    job $REF $R/guid/dpmpp2m+pag_nfe$n     $MODEL $ST --solver dpmpp2m --nfe $n --select-from ${P}_pag.json
+    job $REF $R/guid/dpmpp2m+gc+pag_nfe$n  $MODEL $ST --solver dpmpp2m --nfe $n --gc --select-from ${P}_pag.json
+done
+
+jobs_run
+collect sit256 $RUNS/sit256
