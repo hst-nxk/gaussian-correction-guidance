@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SiT-XL/2 on latent ImageNet-256 (Appendix H), GC with the class-conditional latent Gaussian (d = 4096).
-#   Without guidance: seven solvers with and without GC, AREX, CAB, aDDIM, CAS, teleportation, optimised steps.
+#   Without guidance: SIT_SOLVERS (default LARGE_SOLVERS) with and without GC, AREX, CAB, aDDIM, CAS, teleportation, optimised steps.
 #   CFG 1.5 (the usual FID setting): the solvers with and without GC (GC center mu_c + w (mu_c - mu)), AREX-C.
 #   Guidance at equal NFE: GG (w = 0.1 on t in [0.1, 0.7]) alone / with GC / with AREX, mean guidance, CFG with an
 #   interval, PAG; GG on top of CFG.
@@ -8,7 +8,7 @@
 # Run protocol/02_prepare_sit256.sh first.
 source "$(dirname "$0")/lib.sh"
 SEEDSETS=$SEEDSETS_LARGE
-SIT_SOLVERS=${SIT_SOLVERS:-"ddim dpmpp2m dpmpp3m unipc deis ipndm heun"}
+SIT_SOLVERS=${SIT_SOLVERS:-$LARGE_SOLVERS}
 REF=refs/in256.pt
 ST="--stats stats/in256_latents.pt"
 GG="--gg 0.1 --gg-interval 0.1,0.7"

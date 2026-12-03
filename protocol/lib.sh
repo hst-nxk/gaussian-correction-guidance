@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 # Shared settings of the protocol scripts (sourced, not run).  Every setting can be overridden from the environment:
-#   NFES="4 5 6 8 10 15 20"   NFE budgets
-#   SEEDSETS="0 1 2"          seed set k = seeds k*NSAMP .. (k+1)*NSAMP-1 (the same noise for every method);
+#   NFES="4 5 6 8 10"         NFE budgets of the main tables (tier 1-2)
+#   NFES_HIGH="15 20"         higher budgets for selected rows (tier 3, protocol/40_extend.sh)
+#   SEL_NFES="4 5 6 8 10 15 20"  budgets of the CIFAR-10 selections used by tier 3 (UniPC variant, AREX-AB2 rho)
+#   SEEDSETS="0"              seed set k = seeds k*NSAMP .. (k+1)*NSAMP-1 (the same noise for every method);
 #                             SEEDSETS_LARGE="0" for ImageNet-64 and SiT
-#   NSAMP=50000 BATCH=250     samples per seed set, batch per GPU
+#   SEEDSETS_EXTRA="1 2"      further seed sets for the key rows (tier 3), giving mean +- std over three sets
+#   LARGE_SOLVERS="dpmpp2m unipc heun"  solvers with and without GC on ImageNet-64 and SiT (all seven on CIFAR-10)
+#   NSAMP=50000 BATCH=250     samples per seed set, batch per GPU (ablations: ABL_NSAMP=10000)
 #   METRICS=inception,dinov2  feature detectors (FID, IS, precision/recall need inception; FD_DINOv2 needs dinov2)
 #   GPUS=0,1,2,3              GPUs of the job queue (default: all visible)
 #   DATA=data                 CIFAR-10 directory (downloaded by torchvision)
@@ -28,8 +32,16 @@ if [ "${QUICK:-0}" = 1 ]; then
 else
     TAG=${TAG:-full}
 fi
-NFES=${NFES:-"4 5 6 8 10 15 20"}
-SEEDSETS=${SEEDSETS:-"0 1 2"}
+NFES=${NFES:-"4 5 6 8 10"}
+if [ "${QUICK:-0}" = 1 ]; then
+    SEL_NFES=${SEL_NFES:-$NFES}
+else
+    SEL_NFES=${SEL_NFES:-"4 5 6 8 10 15 20"}
+fi
+NFES_HIGH=${NFES_HIGH:-"15 20"}
+SEEDSETS=${SEEDSETS:-"0"}
+SEEDSETS_EXTRA=${SEEDSETS_EXTRA:-"1 2"}
+LARGE_SOLVERS=${LARGE_SOLVERS:-"dpmpp2m unipc heun"}
 SEEDSETS_LARGE=${SEEDSETS_LARGE:-"0"}    # ImageNet-64 and SiT (one 50k set; "0 1 2" for three)
 SELSEEDS_LARGE=${SELSEEDS_LARGE:-1000000-1002499}   # held-out seeds on ImageNet (2.5k, as AREX on SiT)
 NSAMP=${NSAMP:-50000}
@@ -41,6 +53,7 @@ IMAGENET=${IMAGENET:-}
 RUNS=${RUNS:-runs/$TAG}                  # QUICK runs never mix with the full study
 PROF=${PROF:-profiles/$TAG}              # AREX profiles and held-out selections of this study
 NFE_LIST=$(echo $NFES | tr ' ' ',')
+SEL_NFE_LIST=$(echo $SEL_NFES | tr ' ' ',')   # selections that the tier-3 rows also use (UniPC variant, AREX rho)
 mkdir -p logs stats refs schedules results "$RUNS" "$PROF"
 
 seed_range() { echo "$(( $1 * NSAMP ))-$(( $1 * NSAMP + NSAMP - 1 ))"; }

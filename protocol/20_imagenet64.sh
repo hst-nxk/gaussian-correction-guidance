@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # ImageNet-64 study with EDM2-S (Appendix H), GC with the class-conditional full-covariance Gaussian (d = 12288).
-#   Unguided EDM2-S (FID preset, EMA 0.075): seven solvers with and without GC and the baselines.
+#   Unguided EDM2-S (FID preset, EMA 0.075): LARGE_SOLVERS (default DPM-Solver++(2M), UniPC, Heun) with and
+#   without GC, and the baselines.
 #   Guidance at equal NFE: GG (w = 0.1 on t in [0.1, 0.7]) alone / with GC / with AREX, mean guidance, PAG, and
 #   autoguidance (EDM2's FID preset: S at EMA 0.045 guided by XS at EMA 0.110, scale 1.7, and the
 #   scale selected on held-out seeds), each with and without GC.  Baseline weights are selected without and with GC
@@ -22,7 +23,7 @@ need $REF stats/img64.pt $P.pt ${P}_rho_ab2.json ${P}_gg.pt ${P}_gg_rho_ab2.json
 jobs_begin img64
 
 for n in $NFES; do
-    for s in ddim dpmpp2m dpmpp3m unipc deis ipndm heun; do
+    for s in $LARGE_SOLVERS; do
         X=""; [ $s = unipc ] && X="--select-from ${P}_unipc.json"
         job $REF $R/${s}_nfe$n    $MODEL $ST --solver $s --nfe $n $X
         job $REF $R/${s}+gc_nfe$n $MODEL $ST --solver $s --nfe $n --gc $X

@@ -7,6 +7,10 @@
 #   solvers that default to logSNR, class-conditional vs unconditional Gaussian.
 source "$(dirname "$0")/lib.sh"
 ANFES=${ANFES:-"5 10"}
+# ablations compare rows within their own tables: one seed set of ABL_NSAMP samples (10k), as is usual
+NSAMP=${ABL_NSAMP:-10000}
+SEEDSETS=${ABL_SEEDSETS:-"0"}
+SEEDSETS_LARGE=$SEEDSETS
 REF=refs/cifar10.pt
 ST="--stats stats/cifar10.pt"
 need $REF stats/cifar10.pt
@@ -16,6 +20,7 @@ MODEL="--model edm-cifar10-uncond-vp"
 R=$RUNS/ablations/cifar10_uvp
 for n in $ANFES; do
     B="--solver dpmpp2m --nfe $n --gc"
+    job $REF $R/base/dpmpp2m_nfe$n $MODEL $ST --solver dpmpp2m --nfe $n      # the same sample size without GC
     for g in iso diag dct full; do
         job $REF $R/cov-$g/dpmpp2m+gc_nfe$n $MODEL $ST --gauss $g $B
     done
@@ -69,7 +74,9 @@ if [ -f stats/img64.pt ] && [ -f refs/img64.pt ]; then
     R=$RUNS/ablations/img64_s
     for n in $ANFES; do
         B="--solver dpmpp2m --nfe $n --gc"
-        for g in iso diag dct; do
+        SEEDSETS=${SEEDSETS_LARGE%% *} job refs/img64.pt $R/base/dpmpp2m_nfe$n $MODEL --stats stats/img64.pt \
+            --solver dpmpp2m --nfe $n
+        for g in iso diag dct full; do
             SEEDSETS=${SEEDSETS_LARGE%% *} job refs/img64.pt $R/cov-$g/dpmpp2m+gc_nfe$n $MODEL --stats stats/img64.pt \
                 --gauss $g $B
         done

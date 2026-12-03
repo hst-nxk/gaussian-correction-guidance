@@ -61,24 +61,25 @@ QUICK=1 bash protocol/00_prepare_cifar10.sh && QUICK=1 bash protocol/10_cifar10.
 # 2) our ports against published numbers (CIFAR-10, 50k samples; about 8 GPU-hours)
 bash protocol/05_reproduce_cifar10.sh    # EDM: DPM-Solver-v3 Tab. 1, diff-sampler -> results/reproduce_cifar10_vs_published_full.md
 bash protocol/06_reproduce_icfm.sh       # I-CFM: AREX Tab. 1 (AREX, CAB, Euler, ...) -> results/reproduce_icfm_vs_published_full.md
-# 3) full study
-bash protocol/00_prepare_cifar10.sh      # Gaussian fits, references, aDDIM calibration, AREX profiles, selections
-bash protocol/10_cifar10.sh              # CIFAR-10 main tables
-bash protocol/50_ablations.sh            # ablations (CIFAR-10; ImageNet-64 covariance model if prepared)
-bash protocol/60_gmm.sh                  # Gaussian mixtures with exact denoisers (CPU)
+# 3) full study, in tiers (each tier leaves complete tables)
+# tier 1: CIFAR-10 main tables (one 50k seed set, NFE 4-10)
+bash protocol/00_prepare_cifar10.sh && bash protocol/10_cifar10.sh
+# tier 2: ImageNet-64 and SiT-XL/2 (DPM-Solver++(2M), UniPC, Heun with and without GC, the baselines, guidance)
 bash protocol/01_prepare_imagenet64.sh && bash protocol/20_imagenet64.sh
 bash protocol/02_prepare_sit256.sh     && bash protocol/30_sit256.sh
+# tier 3: CIFAR-10 at 15 and 20 NFE and two more seed sets for the key rows; ablations (10k samples); GMMs (CPU)
+bash protocol/40_extend.sh && bash protocol/50_ablations.sh && bash protocol/60_gmm.sh
 ```
 
-Settings (environment variables, see `protocol/lib.sh`): `NFES` (default `4 5 6 8 10 15 20`), `SEEDSETS`
-(`0 1 2`: three sets of `NSAMP=50000` seeds shared by all methods), `SEEDSETS_LARGE` (`0` for ImageNet-64 and
-SiT; `0 1 2` for three sets), `GPUS`, `BATCH`, `METRICS`, `DRY=1` (write the job files only), `QUICK=1`,
-`SIT_SOLVERS`, `ANFES` (ablation budgets, default `5 10`).
+Settings (environment variables, see `protocol/lib.sh`): `NFES` (main budgets, default `4 5 6 8 10`), `NFES_HIGH`
+(`15 20`, tier 3), `SEEDSETS` (`0`: one set of `NSAMP=50000` seeds shared by all methods), `SEEDSETS_EXTRA`
+(`1 2`, tier 3: mean and standard deviation over three sets for the key rows), `SEEDSETS_LARGE` (`0` for ImageNet-64
+and SiT), `LARGE_SOLVERS` (`dpmpp2m unipc heun` on ImageNet-64 and SiT), `ABL_NSAMP` (`10000` for ablations),
+`GPUS`, `BATCH`, `METRICS`, `DRY=1` (write the job files only), `QUICK=1`, `ANFES` (ablation budgets, `5 10`).
 
-Job counts of the full study (`DRY=1`): CIFAR-10 1449, ablations 222 (+ 10 on ImageNet-64), ImageNet-64 258,
-SiT 329. One CIFAR-10 job (50k samples, sampling and metrics) takes 1-3 minutes on an A100. One ImageNet-64 or
-SiT job takes 10-40 minutes depending on NFE and guidance. Use `SEEDSETS_LARGE`, `NFES` or `SIT_SOLVERS` to
-trade coverage for time.
+Job counts of the full study (`DRY=1`): CIFAR-10 340 (tier 1) + 184 (tier 3), ImageNet-64 156, SiT 155, ablations
+84. In samples times NFE, tier 1 on CIFAR-10 is about 112k thousand; at the rate of the QUICK run on one RTX 4090
+(about 1.6 s per thousand samples and NFE, sampling and metrics) it takes about 2 days, its preparation about one.
 
 ### What the protocol runs (Appendix H)
 
@@ -89,8 +90,9 @@ trade coverage for time.
 | ImageNet-256 | SiT-XL/2 on SD-VAE latents, without guidance and with CFG 1.5 | class means, within-class full covariance (d = 4096) |
 
 * **Solvers** with and without GC: DDIM, DPM-Solver++(2M), (3M), UniPC (order 3, bh1 or bh2 selected on held-out
-  seeds), DEIS-tAB3, iPNDM (order 4), Heun, at 4, 5, 6, 8, 10, 15, 20 NFE, on the time steps of their
-  authors' EDM experiments (see "Time steps" below; uniform in t from 1e-3 for flow models).
+  seeds), DEIS-tAB3, iPNDM (order 4), Heun, at 4, 5, 6, 8, 10 NFE on CIFAR-10 (15 and 20 NFE for the main solvers),
+  DPM-Solver++(2M), UniPC and Heun on ImageNet-64 and SiT, on the time steps of their authors' EDM experiments
+  (see "Time steps" below; uniform in t from 1e-3 for flow models).
 * **Baselines**: AREX-AB2/AB3 with the residual profile and rho selected on held-out seeds (AREX-C with CFG), CAB,
   DPM-Solver-v3 (official code and statistics, EDM uncond-VP), aDDIM (calibrated x_var), covariance-aware sampling
   (CAS), analytical teleportation (level selected on held-out seeds), Gaussian-optimised time steps.

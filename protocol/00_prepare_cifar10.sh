@@ -26,6 +26,8 @@ REF=refs/cifar10.pt
 ST="--stats stats/cifar10.pt"
 GG="--gg 0.1 --gg-interval 0.1,0.7"
 SEL="python scripts/select_rho.py --nfes $NFE_LIST --sel-seeds $SELSEEDS --ref $REF $ST"
+# the selections that protocol/40_extend.sh also uses at 15 and 20 NFE cover SEL_NFES
+SELX="python scripts/select_rho.py --nfes $SEL_NFE_LIST --sel-seeds $SELSEEDS --ref $REF $ST"
 jobs_begin prep_cifar10
 for M in uvp cvp otcfm; do
     case $M in
@@ -41,7 +43,7 @@ for M in uvp cvp otcfm; do
         AB3="&& ( [ -f ${P}_rho_ab3.json ] || $SEL $MODEL --solver arex --arex-scheme ab3 --profile $P.pt --out ${P}_rho_ab3.json )"
     fi
     raw "( [ -f $P.pt ] || python scripts/measure_profile.py $MODEL $ST --out $P.pt )" \
-        "&& ( [ -f ${P}_rho_ab2.json ] || $SEL $MODEL --solver arex --arex-scheme ab2 --profile $P.pt" \
+        "&& ( [ -f ${P}_rho_ab2.json ] || $SELX $MODEL --solver arex --arex-scheme ab2 --profile $P.pt" \
         "--out ${P}_rho_ab2.json )" $AB3
     raw "( [ -f ${P}_gg.pt ] || python scripts/measure_profile.py $MODEL $ST $GG --out ${P}_gg.pt )" \
         "&& ( [ -f ${P}_gg_rho_ab2.json ] || $SEL $MODEL $GG --solver arex --arex-scheme ab2 --profile ${P}_gg.pt" \
@@ -54,7 +56,7 @@ for M in uvp cvp otcfm; do
             "--values 0.05,0.1,0.2,0.4 --out ${P}_mg$g.json"
     done
     # UniPC variant (B(h) = h or e^h - 1) per NFE: DPM-Solver-v3 reports the better of the two; here on held-out seeds
-    raw "[ -f ${P}_unipc.json ] || $SEL $MODEL --solver unipc --param variant --values 1,2 --out ${P}_unipc.json"
+    raw "[ -f ${P}_unipc.json ] || $SELX $MODEL --solver unipc --param variant --values 1,2 --out ${P}_unipc.json"
     if [ $M = cvp ]; then
         continue
     fi
