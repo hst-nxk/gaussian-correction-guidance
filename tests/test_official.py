@@ -150,9 +150,14 @@ def test_unipc_matches_dpmv3_edm_baseline(variant, order, N):
     m = _v3_samplers()
     gmm = random_mixture(d=4, seed=22)
     z = 80.0 * torch.randn(5, 4, generator=torch.Generator().manual_seed(6), dtype=torch.float64)
+    # their uni_pc.py contracts image tensors ("k,bkchw->bchw"): run it on (B, 1, 2, 2) images of the 4-d vectors
+    eps = _eps_fn(gmm)
+
+    def eps_img(x, t):
+        return eps(x.reshape(x.shape[0], -1), t).reshape(x.shape)
     ref = m["uni_pc"].UniPC(m["utils"].NoiseScheduleEDM(), algorithm_type="data_prediction", variant=variant).sample(
-        _eps_fn(gmm), z.clone(), steps=N, t_start=80.0, t_end=0.002, order=order, skip_type="logSNR",
-        lower_order_final=True, denoise_to_zero=False)
+        eps_img, z.clone().reshape(5, 1, 2, 2), steps=N, t_start=80.0, t_end=0.002, order=order, skip_type="logSNR",
+        lower_order_final=True, denoise_to_zero=False).reshape(5, 4)
     sig = schedules.make("logsnr", N, EDM_DEF, end="smin")
     out = solvers.unipc(gmm.denoise, z, sig, order=order, variant=variant)
     assert torch.allclose(out, ref, rtol=1e-7, atol=1e-7), float((out - ref).abs().max())
