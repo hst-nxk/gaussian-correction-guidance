@@ -49,6 +49,24 @@ def stats(err):
             "median": float(err.median()), "n": n}
 
 
+def spectrum(G, y, yref, nbins=8):
+    """Error and variance by principal direction of the data, in nbins equal-count bins of the eigen-index (largest
+    eigenvalue first): mean squared error per coordinate, and Var(sampler) / Var(reference) of the end points."""
+    mu = G.mean.to(torch.float64).reshape(1, -1).cpu()
+    z = G.fwd((y - mu).to(G.device)).to(torch.float64).cpu()
+    zr = G.fwd((yref - mu).to(G.device)).to(torch.float64).cpu()
+    lam = G.lam.to(torch.float64).cpu()
+    m = z.shape[1]
+    out = []
+    for b in range(nbins):
+        sl = slice(b * m // nbins, (b + 1) * m // nbins)
+        out.append({"lam_hi": float(lam[sl][0]), "lam_lo": float(lam[sl][-1]),
+                    "mse": float((z[:, sl] - zr[:, sl]).pow(2).mean()),
+                    "var_ratio": float(z[:, sl].var(0).sum() / zr[:, sl].var(0).sum().clamp_min(1e-30)),
+                    "ref_var_over_lam": float(zr[:, sl].var(0).sum() / lam[sl].clamp_min(0).sum().clamp_min(1e-30))})
+    return out
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     cli.add_model_args(p)
@@ -100,7 +118,9 @@ def main():
     rel = d.norm(dim=1) / ref["y"].norm(dim=1).clamp_min(1e-30)
     res = {"tag": method.tag(), "gc": method.gc, "nfe": method.nfe, "model": model.name, "rms": stats(rms),
            "rel": stats(rel), "ref": {k: ref_key[k] for k in ("solver", "nfe")}, "ref_floor": ref["floor"],
-           "args": vars(a)}
+           "rms_q": {q: float(rms.quantile(q)) for q in (0.9, 0.99)}, "args": vars(a)}
+    if G is not None and hasattr(G, "fwd"):
+        res["spectrum"] = spectrum(G, y, ref["y"])
     os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
     with open(a.out, "w") as f:
         json.dump(res, f, indent=1)

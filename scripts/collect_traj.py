@@ -17,6 +17,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("root")
     p.add_argument("--csv", default="")
+    p.add_argument("--spectrum", action="store_true", help="also print the per-eigen-bin variance ratios")
     a = p.parse_args()
     rows = defaultdict(dict)                  # (model dir, method) -> {nfe: (mean, se)}
     floors = {}
@@ -47,6 +48,18 @@ def main():
                     out.append({"group": group, "method": n, "nfe": k, "rms": v[0], "se": v[1],
                                 "floor": floors[group]})
             print(f"| {n} | " + " | ".join(cells) + " |")
+    if a.spectrum:
+        # Var(sampler) / Var(reference) per eigen-bin (largest eigenvalues first), and RMS tail quantiles
+        for f in sorted(glob.glob(os.path.join(a.root, "**", "*.json"), recursive=True)):
+            with open(f) as fh:
+                r = json.load(fh)
+            if "spectrum" not in r:
+                continue
+            name = os.path.relpath(f, a.root).replace(os.sep, "/").replace(".json", "")
+            vr = " ".join(f"{b['var_ratio']:.2f}" for b in r["spectrum"])
+            mse = " ".join(f"{b['mse']:.1e}" for b in r["spectrum"])
+            q = r.get("rms_q", {})
+            print(f"{name:42s} var {vr} | mse {mse} | p90 {q.get('0.9', 0):.3f} p99 {q.get('0.99', 0):.3f}")
     if a.csv:
         with open(a.csv, "w", newline="") as f:
             w = csv.DictWriter(f, fieldnames=["group", "method", "nfe", "rms", "se", "floor"])
