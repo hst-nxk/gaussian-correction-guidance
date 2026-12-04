@@ -20,6 +20,7 @@ class Method:
     gc: bool = False
     gc_final: bool = False            # also correct the step to s = 0 (the paper's Algorithm 1 does not)
     gc_s_min: float = 0.0             # ablation: GC only on steps that end at s >= gc_s_min
+    gc_rank: float = 0.0              # GC only on the leading eigen-directions (count, or fraction if < 1; 0 = all)
     nfe: int = 10
     grid: str = ""                    # schedules.make spec; '' = the model's default grid
     order: int = 0                    # 0 = the solver's default
@@ -65,6 +66,8 @@ class Method:
             t += "+gcF" if self.gc_final else "+gc"
             if self.gc_s_min:
                 t += f"-smin{self.gc_s_min:g}"
+            if self.gc_rank:
+                t += f"-r{self.gc_rank:g}"
         for term in self.terms:
             t += f"+{term.kind}{term.w:g}"
             if (term.t_lo, term.t_hi) != (0.0, 1.0):
@@ -285,7 +288,7 @@ class Sampler:
             if m.solver == "cas":
                 opts.update(jvp=make_jvp(den, m.cas_jvp, model), shape=model.shape, block=m.cas_block,
                             first_step_var=m.cas_first_var)
-            gc = solvers.GC(self.G, centers, final=m.gc_final, s_min=m.gc_s_min) if m.gc else None
+            gc = solvers.GC(self.G, centers, final=m.gc_final, s_min=m.gc_s_min, rank=m.gc_rank) if m.gc else None
             y = solvers.run(m.solver, den, y, self.sig, gc=gc, **opts)
         nfe = (den.nfe_source if hasattr(den, "nfe_source") else den).nfe
         return y, labels, nfe

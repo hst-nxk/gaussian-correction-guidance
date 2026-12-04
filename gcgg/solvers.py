@@ -52,11 +52,16 @@ class GC:
     D(y_K, s_K) as the base solver does; final=True also corrects it (then every iterate, including the output, lies on
     the exact Gaussian flow when D = D_G)."""
 
-    def __init__(self, gauss, center, final=False, s_min=0.0):
+    def __init__(self, gauss, center, final=False, s_min=0.0, rank=0.0):
         self.G = gauss
         self.c = center
         self.final = final
         self.s_min = float(s_min)          # ablation: correct only the steps that end at s >= s_min
+        # spectral restriction: correct only the leading eigen-directions (rank >= 1: their number; 0 < rank < 1: a
+        # fraction of them; 0: all).  The Gaussian flow is diagonal in the eigenbasis, so the uncorrected directions
+        # simply follow the base solver.
+        m = gauss.lam.numel()
+        self.k = m if not rank else min(m, int(round(rank * m)) if rank < 1 else int(rank))
         self.s_a = None
         self.z_a = None
 
@@ -86,6 +91,9 @@ class GC:
             M = M + c * self.mult(kind, sigma)
             wsum += c if kind in ("y", "D") else 0.0
         f = (self.G.phi(self.s_a, s_out) - M).to(self.z_a.dtype)
+        if self.k < f.numel():
+            f = f.clone()
+            f[self.k:] = 0
         out = value + self.G.inv(self.z_a * f)
         if abs(wsum - 1.0) > 1e-9:                 # never for consistent solvers; kept for generality
             out = out + (1.0 - wsum) * self.c.to(value.dtype)
