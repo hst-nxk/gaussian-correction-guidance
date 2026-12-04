@@ -52,10 +52,11 @@ class GC:
     D(y_K, s_K) as the base solver does; final=True also corrects it (then every iterate, including the output, lies on
     the exact Gaussian flow when D = D_G)."""
 
-    def __init__(self, gauss, center, final=False):
+    def __init__(self, gauss, center, final=False, s_min=0.0):
         self.G = gauss
         self.c = center
         self.final = final
+        self.s_min = float(s_min)          # ablation: correct only the steps that end at s >= s_min
         self.s_a = None
         self.z_a = None
 
@@ -76,6 +77,8 @@ class GC:
 
     def correct(self, value, terms, s_out):
         if s_out == 0.0 and not self.final:
+            return value
+        if 0.0 < s_out < self.s_min:
             return value
         M = torch.zeros_like(self.G.lam)
         wsum = 0.0

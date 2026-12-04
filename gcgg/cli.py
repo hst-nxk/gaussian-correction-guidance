@@ -43,6 +43,7 @@ def add_method_args(p, nfe_required=True):
                    help="ddim dpmpp2m dpmpp3m unipc deis ipndm heun cab addim ge ge2m ddim_eta cas arex")
     g.add_argument("--gc", action="store_true", help="Gaussian correction")
     g.add_argument("--gc-final", action="store_true", help="also correct the final step to s = 0 (ablation)")
+    g.add_argument("--gc-s-min", type=float, default=0.0, help="GC only on steps ending at s >= this (ablation)")
     g.add_argument("--nfe", type=int, required=nfe_required, default=None)
     g.add_argument("--grid", default="", help="schedules.make spec, e.g. edm, logsnr, uniform_t, quad, cab_edm, "
                                               "'hurault:c=0.006,beta=7', list:<json>; default: the model's grid")
@@ -143,7 +144,7 @@ def method_from_args(a):
         if str(a.nfe) not in sel["rho"]:
             raise ValueError(f"{a.arex_rho_from} has no rho for NFE {a.nfe}")
         rho = float(sel["rho"][str(a.nfe)])
-    return Method(solver=a.solver, gc=a.gc, gc_final=a.gc_final, nfe=a.nfe, grid=a.grid, order=a.order, variant=a.variant, gamma=a.gamma,
+    return Method(solver=a.solver, gc=a.gc, gc_final=a.gc_final, gc_s_min=a.gc_s_min, nfe=a.nfe, grid=a.grid, order=a.order, variant=a.variant, gamma=a.gamma,
                   eta=a.eta, prior=a.prior, teleport=a.teleport, center=a.center, arex_scheme=a.arex_scheme,
                   arex_rho=rho, arex_center=a.arex_center, addim_xvar=a.addim_xvar, cas_block=a.cas_block,
                   cas_first_var=a.cas_first_var, cas_jvp=a.cas_jvp, final_mean=bool(a.final_mean), grid_end=a.grid_end, deis_time=a.deis_time,
