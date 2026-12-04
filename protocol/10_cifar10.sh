@@ -19,7 +19,7 @@ for M in uvp otcfm; do
     P=$PROF/cifar10_$M
     R=$RUNS/cifar10/$M
     need ${P}_unipc.json ${P}_addim.json
-    need $P.pt ${P}_rho_ab2.json ${P}_rho_ab3.json ${P}_gg.pt ${P}_gg_rho_ab2.json ${P}_tele.json ${P}_cas.json \
+    need $P.pt ${P}_rho_ab2.json ${P}_rho_ab3.json ${P}_rho_ab2_nophi.json ${P}_gg.pt ${P}_gg_rho_ab2.json ${P}_tele.json ${P}_cas.json \
          ${P}_mg.json ${P}_mg_gc.json stats/addim_cifar10_$M.json
     for n in $NFES; do
         for s in ddim dpmpp2m dpmpp3m unipc deis ipndm heun; do
@@ -31,6 +31,8 @@ for M in uvp otcfm; do
             job $REF $R/arex-${sc}_nfe$n $MODEL $ST --solver arex --arex-scheme $sc --nfe $n --profile $P.pt \
                 --arex-rho-from ${P}_rho_$sc.json
         done
+        job $REF $R/arex-ab2-nophi_nfe$n $MODEL $ST --solver arex --arex-scheme ab2 --nfe $n --profile $P.pt \
+            --arex-no-phi --arex-rho-from ${P}_rho_ab2_nophi.json
         job $REF $R/cab_nfe$n   $MODEL $ST --solver cab --nfe $n $CAB
         job $REF $R/addim_nfe$n $MODEL $ST --solver addim --nfe $n --addim-xvar stats/addim_cifar10_$M.json \
             --select-from ${P}_addim.json

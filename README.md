@@ -63,7 +63,8 @@ bash protocol/05_reproduce_cifar10.sh    # EDM: DPM-Solver-v3 Tab. 1, diff-sampl
 bash protocol/06_reproduce_icfm.sh       # I-CFM: AREX Tab. 1 (AREX, CAB, Euler, ...) -> results/reproduce_icfm_vs_published_full.md
 # 3) full study, in tiers (each tier leaves complete tables)
 # tier 1: CIFAR-10 main tables (one 50k seed set, NFE 4-10)
-bash protocol/00_prepare_cifar10.sh && bash protocol/10_cifar10.sh
+bash protocol/00_prepare_cifar10.sh && bash protocol/10_cifar10.sh && bash protocol/15_traj_cifar10.sh
+# (15: integration error against DPM-Solver++(3M) at 500 NFE, 2000 seeds, every solver with and without GC)
 # tier 2: ImageNet-64 and SiT-XL/2 (DPM-Solver++(2M), UniPC, Heun with and without GC, the baselines, guidance)
 bash protocol/01_prepare_imagenet64.sh && bash protocol/20_imagenet64.sh
 bash protocol/02_prepare_sit256.sh     && bash protocol/30_sit256.sh

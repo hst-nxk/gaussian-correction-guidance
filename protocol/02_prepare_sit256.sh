@@ -5,6 +5,9 @@
 #   calibration, AREX profiles and rho (plain field; CFG 1.5 with AREX-C), held-out selections of the teleportation
 #   level, CAS first-step variance, mean-guidance and PAG weights and the CFG-with-interval scale (2.5k samples).
 # FIT_IMAGES=300000 fits the latent Gaussian on a random subset (default: all images).
+# Self-sample moments at CFG 1.5 (the canonical AREX-C setting on SiT in the revised AREX paper): SELF_PER_CLASS
+# samples per class (default 25, as AREX; 5 with QUICK) with DPM-Solver++(3M) at 50 NFE, their Gaussian fit, and
+# AREX-C's alpha, profile and rho on it.
 source "$(dirname "$0")/lib.sh"
 need_imagenet
 need ckpt/inception-2015-12-05.pt ckpt/SiT-XL-2-256.pt refs/VIRTUAL_imagenet256_labeled.npz
@@ -23,7 +26,22 @@ CFG="--cfg 1.5 --center cfg"
 SEL="python scripts/select_rho.py --nfes $NFE_LIST --sel-seeds $SELSEEDS_LARGE --ref $REF $ST"
 MODEL="--model sit-xl2-256"
 P=$PROF/sit
+if [ "${QUICK:-0}" = 1 ]; then SELF_PER_CLASS=${SELF_PER_CLASS:-5}; fi
+SELF_PER_CLASS=${SELF_PER_CLASS:-25}
+SELF_LAT=stats/sit_self_cfg1.5_latents_$TAG.pt
+SELF=stats/in256_self_cfg1.5_$TAG.pt
+CFGS="--cfg 1.5 --center class"   # self-sample class means are already the guided ones
+STS="--stats $SELF"
+SELS="python scripts/select_rho.py --nfes $NFE_LIST --sel-seeds $SELSEEDS_LARGE --ref $REF $STS"
 jobs_begin prep_sit
+# self-sample moments of the CFG 1.5 model, then AREX-C on them
+raw "( [ -f $SELF_LAT ] || python scripts/self_sample.py $MODEL $ST $CFG --solver dpmpp3m --nfe 50" \
+    "--per-class $SELF_PER_CLASS --out $SELF_LAT )" \
+    "&& ( [ -f $SELF ] || python scripts/fit_gaussian.py --latents $SELF_LAT --no-dct --out $SELF )" \
+    "&& ( [ -f ${P}_self_cfg1.5.pt ] || python scripts/measure_profile.py $MODEL $STS $CFGS --arex-center alpha" \
+    "--fit-alpha --out ${P}_self_cfg1.5.pt )" \
+    "&& ( [ -f ${P}_self_cfg1.5_rho_ab2.json ] || $SELS $MODEL $CFGS --solver arex --arex-scheme ab2" \
+    "--arex-center alpha --profile ${P}_self_cfg1.5.pt --out ${P}_self_cfg1.5_rho_ab2.json )"
 raw "( [ -f stats/addim_sit.json ] || python scripts/calibrate_addim.py $MODEL --data folder:$IMAGENET --resolution 256" \
     "--latents --out stats/addim_sit.json ) && ( [ -f ${P}_addim.json ] || $SEL $MODEL --solver addim" \
     "--addim-xvar stats/addim_sit.json --param final_mean --values 0,1 --out ${P}_addim.json )"

@@ -326,3 +326,53 @@ def test_teleport_needs_an_s_max_grid():
         build_grid(Quad(), Method(solver="dpmpp2m", nfe=5, teleport=5.0))
     sig = build_grid(Quad(), Method(solver="dpmpp2m", nfe=5, teleport=5.0, grid="edm"))
     assert abs(sig[0] - 5.0) < 1e-12
+
+
+def test_traj_error_reference_and_gc_on_gaussian():
+    """traj_error: the reference is the fine-grid base ODE; on a Gaussian target with the exact denoiser, GC is
+    exact, so its error is at the reference's resolution while the base solver's is not."""
+    import sys
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
+    import traj_error
+    model = ToyImageModel()
+    mu, cov = model.moments()
+    gm = GaussianMixture([1.0], mu[None], cov[None])
+    gm.shape, gm.name = model.shape, "toy-gauss"
+    G = gaussian.build(gaussian.stats_from_moments(mu, cov, model.shape), kind="full", basis_dtype=torch.float64)
+    base = Method(solver="dpmpp2m", nfe=5, gc=True, terms=[Term("gg", 0.1, 0.1, 0.7)])
+    rm = traj_error.reference_method(base, "dpmpp3m", 200)
+    assert rm.solver == "dpmpp3m" and rm.nfe == 200 and not rm.gc and rm.terms == base.terms
+    seeds = list(range(16))
+    ref = traj_error.endpoints(Sampler(gm, traj_error.reference_method(Method(nfe=5), "dpmpp3m", 200), G), seeds, 8)
+    e = {}
+    for gc in (False, True):
+        y = traj_error.endpoints(Sampler(gm, Method(solver="dpmpp2m", nfe=5, gc=gc), G), seeds, 8)
+        e[gc] = float((y - ref).pow(2).mean(1).sqrt().mean())
+    assert e[True] < 1e-2 * e[False]
+
+
+def test_fit_gaussian_from_latents(tmp_path):
+    import sys
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
+    import fit_gaussian
+    g = torch.Generator().manual_seed(0)
+    K, per, shape = 3, 40, (2, 4, 4)
+    labels = torch.arange(K * per) % K
+    x = torch.randn(K * per, 32, generator=g) + labels[:, None].float()
+    lat = str(tmp_path / "lat.pt")
+    torch.save({"x": x, "labels": labels, "shape": shape, "num_classes": K}, lat)
+    out = str(tmp_path / "st.pt")
+    argv = sys.argv
+    sys.argv = ["fit_gaussian.py", "--latents", lat, "--out", out, "--batch", "50"]
+    try:
+        fit_gaussian.main()
+    finally:
+        sys.argv = argv
+    st = torch.load(out, weights_only=False)
+    xd = x.to(torch.float64)
+    assert torch.allclose(st["mean"], xd.mean(0), atol=1e-10)
+    lam_ref = torch.linalg.eigvalsh(torch.cov(xd.T)).flip(0)
+    assert torch.allclose(st["total"]["lam"], lam_ref, atol=1e-8)
+    assert torch.allclose(st["class_means"][1].double(), xd[labels == 1].mean(0), atol=1e-6)
+    G = gaussian.build(st, kind="full", cond=True)
+    assert G.class_means.shape == (K, 32)

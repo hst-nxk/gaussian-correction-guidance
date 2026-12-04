@@ -41,6 +41,9 @@ for M in uvp cvp otcfm; do
     AB3=""
     if [ $M != cvp ]; then
         AB3="&& ( [ -f ${P}_rho_ab3.json ] || $SEL $MODEL --solver arex --arex-scheme ab3 --profile $P.pt --out ${P}_rho_ab3.json )"
+        # AREX-AB2 without the residual profile (its rho selected the same way): separates the exact Gaussian part
+        # from the profile, which carries much of AREX's gain (AREX rebuttal, Table 14: 23.67 -> 12.20 at 4 NFE)
+        AB3="$AB3 && ( [ -f ${P}_rho_ab2_nophi.json ] || $SEL $MODEL --solver arex --arex-scheme ab2 --profile $P.pt --arex-no-phi --out ${P}_rho_ab2_nophi.json )"
     fi
     raw "( [ -f $P.pt ] || python scripts/measure_profile.py $MODEL $ST --out $P.pt )" \
         "&& ( [ -f ${P}_rho_ab2.json ] || $SELX $MODEL --solver arex --arex-scheme ab2 --profile $P.pt" \

@@ -7,6 +7,8 @@ eigendecompositions, diagonals, and the stationary (DCT x colour) blocks.  Every
   ImageNet-256  python scripts/fit_gaussian.py --data folder:$IMAGENET/train --resolution 256 --flip \\
                     --encode-vae mse --out stats/in256_latents.pt          (SiT latents, scale 0.18215)
   fewer images  ... --max-images 5000 --seed 1 --out stats/cifar10_n5000_s1.pt   (ablation)
+  self-samples  python scripts/fit_gaussian.py --latents stats/sit_self_cfg1.5_latents.pt --out stats/in256_self_cfg1.5.pt
+                    (vectors of scripts/self_sample.py, already in model space; no flips)
 
 Output (torch.save): shape, n, mean, total {lam, U}, within {lam, U} (or None), class_means, class_counts, diag_total,
 diag_within, dct_total {e, V}, dct_within, source.  Eigenvectors are stored in float32, eigenvalues in float64.
@@ -39,7 +41,8 @@ def dct_blocks(M2, n_eff, mY_outer):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--data", required=True, help="source spec of gcgg/data.py")
+    p.add_argument("--data", default="", help="source spec of gcgg/data.py")
+    p.add_argument("--latents", default="", help="file of scripts/self_sample.py (model-space vectors and labels)")
     p.add_argument("--out", required=True)
     p.add_argument("--resolution", type=int, default=None)
     p.add_argument("--flip", action="store_true", help="add the horizontal flip of every image")
@@ -54,8 +57,24 @@ def main():
     a = p.parse_args()
     utils.setup_torch()
     dev = utils.pick_device(0)
-    ds = data.open_source(a.data, a.resolution, a.max_images, a.seed)
+    if bool(a.data) == bool(a.latents):
+        raise SystemExit("give exactly one of --data and --latents")
     vae = None
+    if a.latents:
+        lat = torch.load(a.latents, map_location="cpu", weights_only=False)
+        if a.flip or a.encode_vae:
+            raise SystemExit("--latents are used as they are (no --flip, no --encode-vae)")
+        if a.num_classes is None and lat.get("num_classes"):
+            a.num_classes = int(lat["num_classes"])
+
+        def batches():
+            for i in range(0, lat["x"].shape[0], a.batch):
+                yield lat["x"][i:i + a.batch], lat["labels"][i:i + a.batch]
+    else:
+        ds = data.open_source(a.data, a.resolution, a.max_images, a.seed)
+
+        def batches():
+            yield from data.loader(ds, a.batch, a.workers)
     if a.encode_vae:
         from gcgg.models.sit import VAEOnly
         vae = VAEOnly(dev, a.encode_vae, a.vae_path)
@@ -65,11 +84,16 @@ def main():
     DH = DW = None
     K = a.num_classes
     t0 = time.time()
-    for bi, (u8, lab) in enumerate(data.loader(ds, a.batch, a.workers)):
-        if a.flip:
+    for bi, (u8, lab) in enumerate(batches()):
+        if a.latents:
+            x = u8.to(dev, torch.float64).reshape(u8.shape[0], -1)
+            shp = tuple(lat["shape"])
+        elif a.flip:
             u8 = torch.cat([u8, u8.flip(-1)])
             lab = torch.cat([lab, lab])
-        if vae is not None:
+        if a.latents:
+            pass
+        elif vae is not None:
             x = vae.encode(u8, generator=gen).to(torch.float64)
             shp = (4, u8.shape[-2] // 8, u8.shape[-1] // 8)
         else:
@@ -105,7 +129,7 @@ def main():
     mean = s1 / n
     cov = (s2 - n * torch.outer(mean, mean)) / (n - 1)
     st = {"shape": shape, "n": n, "mean": mean.cpu(), "total": eig(cov, dev), "diag_total": torch.diagonal(cov).cpu(),
-          "within": None, "class_means": None, "class_counts": None, "source": a.data, "flip": a.flip,
+          "within": None, "class_means": None, "class_counts": None, "source": a.data or f"latents:{a.latents}", "flip": a.flip,
           "max_images": a.max_images, "seed": a.seed, "latent_vae": a.encode_vae or None}
     present = ccnt > 0
     labelled = float(ccnt.sum()) == n and int(present.sum()) > 1

@@ -31,6 +31,7 @@ DIFFSAMPLER = {
 AREX = {
     "arex-ab2": {4: 12.20, 8: 5.39, 16: 3.50},
     "arex-ab3": {4: 12.35, 8: 5.58, 16: 3.60},
+    "arex-ab2-nophi": {4: 23.67},          # revised paper, Table 14 (AREX-AB2 without the profile; ICLR rebuttal)
     "cab": {4: 23.77, 8: 8.91, 16: 5.85},
     "ddim": {4: 51.88, 8: 17.46, 16: 9.15},
     "dpmpp": {4: 43.18, 8: 11.48, 16: 6.74},
