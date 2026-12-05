@@ -2,7 +2,9 @@
 # CIFAR-10 preparation for protocol/10_cifar10.sh and 50_ablations.sh (run once per study; QUICK=1 for the check).
 #   CPU: Gaussian models, reference statistics, Gaussian-optimised time steps.
 #   GPU job queue: aDDIM calibration, AREX residual profiles and rho, held-out selection of the teleportation
-#   level, the CAS first-step variance and the mean-guidance weight.
+#   level, the CAS first-step variance, the mean-guidance weight and the GC rank (--gc-rank: GC on the leading
+#   eigen-directions only; see protocol/17_gc_rank.sh).  I-CFM (independent coupling) is prepared as the main flow
+#   model next to OT-CFM: its velocity is the probability-flow ODE that the Gaussian flow of GC assumes.
 source "$(dirname "$0")/lib.sh"
 need ckpt/inception-2015-12-05.pt refs/cifar10-32x32.npz ckpt/edm-cifar10-32x32-uncond-vp.pkl \
      ckpt/edm-cifar10-32x32-cond-vp.pkl ckpt/otcfm_cifar10_weights_step_400000.pt
@@ -28,6 +30,22 @@ GG="--gg 0.1 --gg-interval 0.1,0.7"
 SEL="python scripts/select_rho.py --nfes $NFE_LIST --sel-seeds $SELSEEDS --ref $REF $ST"
 # the selections that protocol/40_extend.sh also uses at 15 and 20 NFE cover SEL_NFES
 SELX="python scripts/select_rho.py --nfes $SEL_NFE_LIST --sel-seeds $SELSEEDS --ref $REF $ST"
+# GC rank: 2.5k held-out samples per candidate (as AREX on SiT); 0 = all directions (the full GC)
+GC_RANKS=${GC_RANKS:-"0.01,0.03,0.1,0.3,0"}
+RSEL="python scripts/select_rho.py --nfes $NFE_LIST --sel-seeds ${RSELSEEDS:-1000000-1002499} --ref $REF $ST"
+gc_rank_jobs() {   # $1 model args, $2 profile prefix, $3 solvers
+    local s
+    for s in $3; do
+        if [ $s = unipc ]; then
+            raw "[ -f ${2}_gcrank_$s.json ] || $RSEL $1 --solver $s --gc --param variant,gc_rank" \
+                "--values '1,2;$GC_RANKS' --out ${2}_gcrank_$s.json"
+        else
+            raw "[ -f ${2}_gcrank_$s.json ] || $RSEL $1 --solver $s --gc --param gc_rank --values $GC_RANKS" \
+                "--out ${2}_gcrank_$s.json"
+        fi
+    done
+}
+GC_SOLVERS="ddim dpmpp2m dpmpp3m unipc deis ipndm"
 jobs_begin prep_cifar10
 for M in uvp cvp otcfm; do
     case $M in
@@ -60,6 +78,7 @@ for M in uvp cvp otcfm; do
     done
     # UniPC variant (B(h) = h or e^h - 1) per NFE: DPM-Solver-v3 reports the better of the two; here on held-out seeds
     raw "[ -f ${P}_unipc.json ] || $SELX $MODEL --solver unipc --param variant --values 1,2 --out ${P}_unipc.json"
+    gc_rank_jobs "$MODEL" $P "$GC_SOLVERS"
     if [ $M = cvp ]; then
         continue
     fi
@@ -73,4 +92,16 @@ for M in uvp cvp otcfm; do
     raw "[ -f ${P}_cas.json ] || $SEL $MODEL --solver cas --param cas_first_var,final_mean" \
         "--values '0,0.1;0,1' --out ${P}_cas.json"
 done
+# I-CFM: AREX profile and rho at the study's NFEs (files apart from protocol/06's 4/8/16-NFE reproduction), UniPC
+# variant, GC rank
+if [ "${SKIP_ICFM:-0}" != 1 ]; then
+    [ "${DRY:-0}" = 1 ] || need ckpt/cfm_cifar10_weights_step_400000.pt    # I-CFM is part of the study: stop if missing
+    MODEL="--model cfm-cifar10-icfm"
+    P=$PROF/cifar10_icfm
+    raw "( [ -f $P.pt ] || python scripts/measure_profile.py $MODEL $ST --out $P.pt )" \
+        "&& ( [ -f ${P}_main_rho_ab2.json ] || $SEL $MODEL --solver arex --arex-scheme ab2 --profile $P.pt --out ${P}_main_rho_ab2.json )" \
+        "&& ( [ -f ${P}_main_rho_ab3.json ] || $SEL $MODEL --solver arex --arex-scheme ab3 --profile $P.pt --out ${P}_main_rho_ab3.json )"
+    raw "[ -f ${P}_unipc.json ] || $SELX $MODEL --solver unipc --param variant --values 1,2 --out ${P}_unipc.json"
+    gc_rank_jobs "$MODEL" $P "$GC_SOLVERS"
+fi
 jobs_run

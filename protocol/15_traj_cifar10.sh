@@ -20,14 +20,18 @@ ST="--stats stats/cifar10.pt"
 need stats/cifar10.pt
 jobs_begin traj_cifar10
 
-for M in uvp otcfm; do
+TRAJ_MODELS=${TRAJ_MODELS:-"uvp otcfm icfm"}
+for M in $TRAJ_MODELS; do
     case $M in
         uvp)   MODEL="--model edm-cifar10-uncond-vp" ;;
         otcfm) MODEL="--model cfm-cifar10-otcfm" ;;
+        icfm)  MODEL="--model cfm-cifar10-icfm" ;;
     esac
     P=$PROF/cifar10_$M
+    RA=rho_ab2; RN=rho_ab2_nophi
+    [ $M = icfm ] && RA=main_rho_ab2 && RN=""
     O=$RUNS/traj/cifar10_$M
-    need ${P}_unipc.json $P.pt ${P}_rho_ab2.json ${P}_rho_ab2_nophi.json
+    need ${P}_unipc.json $P.pt ${P}_$RA.json ${RN:+${P}_$RN.json}
     T="python scripts/traj_error.py $MODEL $ST --seeds $TRAJ_SEEDS --ref-cache $PROF/traj_ref_cifar10_$M.pt --skip-existing"
     # one chained job per model: the first command writes the reference that the others read
     cmds=()
@@ -36,12 +40,16 @@ for M in uvp otcfm; do
             X=""; [ $s = unipc ] && X="--select-from ${P}_unipc.json"
             cmds+=("$T --solver $s --nfe $n $X --out $O/${s}_nfe$n.json")
             cmds+=("$T --solver $s --nfe $n --gc $X --out $O/${s}+gc_nfe$n.json")
+            if echo " $NFES " | grep -q " $n "; then
+                cmds+=("$T --solver $s --nfe $n --gc --select-from ${P}_gcrank_$s.json --out $O/${s}+gc-rsel_nfe$n.json")
+            fi
         done
         A="$T --solver arex --arex-scheme ab2 --nfe $n --profile $P.pt"
-        if echo " $SEL_NFES " | grep -q " $n "; then
-            cmds+=("$A --arex-rho-from ${P}_rho_ab2.json --out $O/arex-ab2_nfe$n.json")
+        RNF=$SEL_NFES; [ $M = icfm ] && RNF=$NFES      # NFEs at which the AREX rho was selected
+        if echo " $RNF " | grep -q " $n "; then
+            cmds+=("$A --arex-rho-from ${P}_$RA.json --out $O/arex-ab2_nfe$n.json")
         fi
-        if echo " $NFES " | grep -q " $n "; then
+        if [ -n "$RN" ] && echo " $NFES " | grep -q " $n "; then
             cmds+=("$A --arex-no-phi --arex-rho-from ${P}_rho_ab2_nophi.json --out $O/arex-ab2-nophi_nfe$n.json")
         fi
     done

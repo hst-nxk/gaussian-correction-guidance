@@ -31,7 +31,7 @@ for M in uvp cvp icfm; do
     esac
     P=$PROF/cifar10_$M
     for s in $SOLVERS; do
-        raw "[ -f ${P}_gcrank_$s.json ] || $SEL $MODEL --solver $s --gc $(sel_args $s) --out ${P}_gcrank_$s.json"
+        raw "[ -f ${P}_gcrank17_$s.json ] || $SEL $MODEL --solver $s --gc $(sel_args $s) --out ${P}_gcrank17_$s.json"
     done
 done
 jobs_run
@@ -50,8 +50,8 @@ for M in uvp cvp icfm; do
     for n in $NFES; do
         for s in $SOLVERS; do
             X=""; [ $s = unipc ] && [ $M = icfm ] && X="--variant bh2"
-            job $REF $R/${s}+gc-rsel_nfe$n $MODEL $ST --solver $s --nfe $n --gc --select-from ${P}_gcrank_$s.json
-            raw "$T --solver $s --nfe $n --gc --select-from ${P}_gcrank_$s.json --out $TR/${s}+gc-rsel_nfe$n.json"
+            job $REF $R/${s}+gc-rsel_nfe$n $MODEL $ST --solver $s --nfe $n --gc --select-from ${P}_gcrank17_$s.json
+            raw "$T --solver $s --nfe $n --gc --select-from ${P}_gcrank17_$s.json --out $TR/${s}+gc-rsel_nfe$n.json"
             if [ $M = icfm ]; then     # the I-CFM rows that 10_cifar10.sh does not have
                 job $REF $R/${s}_nfe$n $MODEL $ST --solver $s --nfe $n $X
                 job $REF $R/${s}+gc_nfe$n $MODEL $ST --solver $s --nfe $n --gc $X
@@ -65,6 +65,6 @@ jobs_run
 collect gc_rank $RUNS/gc_rank
 if [ "${DRY:-0}" != 1 ]; then
     python scripts/collect_traj.py $RUNS/gc_rank_traj --spectrum | tee results/gc_rank_traj_$TAG.md
-    for f in $PROF/cifar10_*_gcrank_*.json; do echo "$f: $(python -c "import json,sys; print(json.load(open(sys.argv[1]))['best'])" $f)"; done \
+    for f in $PROF/cifar10_*_gcrank17_*.json; do echo "$f: $(python -c "import json,sys; print(json.load(open(sys.argv[1]))['best'])" $f)"; done \
         | tee results/gc_rank_selected_$TAG.txt
 fi

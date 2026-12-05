@@ -59,7 +59,10 @@ def main():
     a.nfe = 1
     model, G, gnet, profile, alpha = cli.load_from_args(a, device)
     inc = metrics.InceptionDetector(a.inception, device)
-    res = {"param": a.param, "best": {}, "fid": {}, "n_sel": len(seeds), "solver": a.solver}
+    res = {"param": a.param, "best": {}, "fid": {}, "n_sel": len(seeds), "solver": a.solver,
+           "values": a.values or a.rhos, "nfes": a.nfes}
+    part = a.out + ".part"      # progress; a.out itself appears only when every NFE is done, so that the
+    #                             protocols' "[ -f out ] || select" never reuses an interrupted selection
     if a.param == "arex_rho":
         res["rho"], res["scheme"] = res["best"], a.arex_scheme
     for nfe in [int(v) for v in a.nfes.split(",")]:
@@ -87,7 +90,8 @@ def main():
         best = min(res["fid"][str(nfe)].items(), key=lambda kv: kv[1])[0]
         res["best"][str(nfe)] = float(best) if len(params) == 1 else [float(v) for v in best.split(",")]
         utils.log(f"NFE {nfe}: {a.param} = {best}")
-        utils.save_json(res, a.out)
+        utils.save_json(res, part)
+    os.replace(part, a.out)
     utils.log(f"-> {a.out}")
 
 
