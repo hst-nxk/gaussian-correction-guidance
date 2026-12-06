@@ -103,6 +103,11 @@ def main():
         except (FileNotFoundError, RuntimeError) as e:
             print(f"skip {run}: {e}")
             continue
+        if os.path.isfile(mfile):      # --force on a run stripped by strip_pool.py: keep its precision / recall / IS
+            old = json.load(open(mfile))
+            for key in ("precision", "recall", "is", "is_std"):
+                if key not in out and key in old:
+                    out[key] = old[key]
         utils.save_json(out, mfile)
         if a.results:
             utils.append_jsonl(out, a.results)
