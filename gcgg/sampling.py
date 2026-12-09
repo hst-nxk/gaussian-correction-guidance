@@ -89,8 +89,11 @@ class Method:
 # s_max to s_min and returns y(s_min) (no denoising step; schedules.py, end='smin').  Heun as in the Heun baseline of
 # the DPM-Solver-v3 code (codebases/edm/samplers/heun.py), which produced its published EDM numbers: an even budget
 # of 2N NFE is N Heun steps to s_min; an odd budget 2N + 1 adds EDM's final Euler step to 0 (EDM's own sampler).
-# CAB keeps its official grid (cab_edm, ends at 0).  Flow-matching and DDPM models use their own grid, which ends at
-# s = 0 (t = 1).
+# CAB keeps its official grid (cab_edm, ends at 0).  aDDIM and CAS inject a scalar posterior variance along the noise
+# direction, which inflates the low-variance directions; they rely on a last step from a large noise level to s = 0
+# to remove it (flow grids end with such a step).  On EDM their grid is therefore selected on held-out seeds among
+# edm, logsnr and uniform_t (the flow grid sigma = (1 - t) / t, last step from about 0.25 to 0); see 00_prepare_*.sh.
+# Flow-matching and DDPM models use their own grid, which ends at s = 0 (t = 1).
 VE_GRID = {"dpmpp2m": "logsnr", "dpmpp3m": "logsnr", "unipc": "logsnr", "deis": "vp_time"}
 ZERO_END = ("cab",)
 
@@ -122,7 +125,8 @@ def deis_options(model, method):
 
 def build_grid(model, method):
     spec, end = grid_spec(model, method)
-    N = method.nfe if method.solver == "arex" else solvers.steps_for_nfe(method.solver, method.nfe)
+    N = method.nfe if method.solver == "arex" else solvers.steps_for_nfe(
+        method.solver, method.nfe, first_step_var=method.cas_first_var, final_mean=method.final_mean)
     if method.solver == "heun" and end == "smin":
         N = method.nfe // 2                                  # N full Heun steps, 2N NFE
     defaults = dict(model.grid_defaults)

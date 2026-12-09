@@ -73,10 +73,12 @@ def test_sampler_methods(method):
     sampler = Sampler(model, method, G, labels="balanced", alpha=0.5 if method.arex_center == "alpha" else None)
     y, labels, nfe = sampler.sample(list(range(8)))
     assert y.shape == (8, 48) and torch.isfinite(y).all()
-    want = solvers.nfe_of(method.solver, solvers.steps_for_nfe(method.solver, method.nfe))
-    if method.solver == "cas" and method.cas_first_var > 0:
-        want -= 1                                              # the first step has no JVP
+    N = solvers.steps_for_nfe(method.solver, method.nfe, method.cas_first_var, method.final_mean)
+    want = solvers.cas_cost(N, method.cas_first_var, method.final_mean) if method.solver == "cas" \
+        else solvers.nfe_of(method.solver, N)
     assert nfe == want or method.solver == "arex"
+    if method.solver == "cas":
+        assert method.nfe - 1 <= nfe <= method.nfe                # CAS uses its whole budget (2 per step)
     assert labels.tolist() == [i % 2 for i in range(8)]
     y2, _, _ = sampler.sample(list(range(4, 8)))                # per-sample seeds: batch independent
     if method.solver != "ddim_eta":

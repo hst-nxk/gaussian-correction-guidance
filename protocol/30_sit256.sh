@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # SiT-XL/2 on latent ImageNet-256 (Appendix H), GC with the class-conditional latent Gaussian (d = 4096).
-#   Without guidance: SIT_SOLVERS (default LARGE_SOLVERS) with and without GC, AREX, CAB, aDDIM, CAS, teleportation, optimised steps.
+#   Without guidance: SIT_SOLVERS (default LARGE_SOLVERS) alone, with full GC and with GC-R (held-out rank), AREX, CAB, aDDIM, CAS, teleportation, optimised steps.
 #   CFG 1.5 (the usual FID setting): the solvers with and without GC (GC center mu_c + w (mu_c - mu)), AREX-C.
 #   Self-sample moments of the CFG 1.5 model (protocol/02): AREX-C as in the revised AREX paper, and DPM-Solver++(2M)
 #   + GC with the same Gaussian (class means of the guided samples as centers), so both use the same moments.
 #   Guidance at equal NFE: GG (w = 0.1 on t in [0.1, 0.7]) alone / with GC / with AREX, mean guidance, CFG with an
 #   interval, PAG; GG on top of CFG.
-# One seed set by default (SEEDSETS_LARGE="0 1 2" for three); SIT_SOLVERS restricts the solver list.
+# Budgets NFES_LARGE (default 5 and 10).  One seed set by default (SEEDSETS_LARGE="0 1 2" for three); SIT_SOLVERS restricts the solver list.
 # Run protocol/02_prepare_sit256.sh first.
 source "$(dirname "$0")/lib.sh"
+NFES=$NFES_LARGE
 SEEDSETS=$SEEDSETS_LARGE
 SIT_SOLVERS=${SIT_SOLVERS:-$LARGE_SOLVERS}
 REF=refs/in256.pt
@@ -26,7 +27,10 @@ need stats/in256_self_cfg1.5_$TAG.pt ${P}_self_cfg1.5.pt ${P}_self_cfg1.5_rho_ab
 need $REF stats/in256_latents.pt $P.pt ${P}_rho_ab2.json ${P}_cfg1.5.pt ${P}_cfg1.5_rho_ab2.json ${P}_gg.pt \
      ${P}_gg_rho_ab2.json ${P}_tele.json ${P}_cas.json ${P}_mg.json ${P}_mg_gc.json ${P}_pag.json ${P}_pag_gc.json ${P}_cfgint.json ${P}_cfgint_gc.json stats/addim_sit.json \
      ${P}_addim.json ${P}_unipc.json
+for s in $SIT_SOLVERS; do need ${P}_gcrank_$s.json ${P}_cfg1.5_gcrank_$s.json; done
 jobs_begin sit256
+# pipeline check: a converged ODE solution with CFG 1.5 (SiT-XL/2 reports FID 2.15 with its ODE sampler, dopri5)
+job $REF $R/cfg1.5/dpmpp3m_nfe50 $MODEL $ST $CFG --solver dpmpp3m --nfe 50
 
 for n in $NFES; do
     # without guidance
@@ -34,6 +38,7 @@ for n in $NFES; do
         X=""; [ $s = unipc ] && X="--select-from ${P}_unipc.json"
         job $REF $R/nog/${s}_nfe$n    $MODEL $ST --solver $s --nfe $n $X
         job $REF $R/nog/${s}+gc_nfe$n $MODEL $ST --solver $s --nfe $n --gc $X
+        job $REF $R/nog/${s}+gc-rsel_nfe$n $MODEL $ST --solver $s --nfe $n --gc --select-from ${P}_gcrank_$s.json
     done
     job $REF $R/nog/arex-ab2_nfe$n $MODEL $ST --solver arex --arex-scheme ab2 --nfe $n --profile $P.pt \
         --arex-rho-from ${P}_rho_ab2.json
@@ -47,8 +52,11 @@ for n in $NFES; do
     job $REF $R/nog/opt+dpmpp2m+gc_nfe$n  $MODEL $ST --solver dpmpp2m --nfe $n --gc --grid list:${OPT}_nfe$n.json
     # CFG 1.5
     for s in $SIT_SOLVERS; do
-        job $REF $R/cfg1.5/${s}_nfe$n    $MODEL $ST $CFG --solver $s --nfe $n
-        job $REF $R/cfg1.5/${s}+gc_nfe$n $MODEL $ST $CFG --solver $s --nfe $n --gc
+        X=""; [ $s = unipc ] && X="--select-from ${P}_unipc.json"
+        job $REF $R/cfg1.5/${s}_nfe$n    $MODEL $ST $CFG --solver $s --nfe $n $X
+        job $REF $R/cfg1.5/${s}+gc_nfe$n $MODEL $ST $CFG --solver $s --nfe $n --gc $X
+        job $REF $R/cfg1.5/${s}+gc-rsel_nfe$n $MODEL $ST $CFG --solver $s --nfe $n --gc \
+            --select-from ${P}_cfg1.5_gcrank_$s.json
     done
     job $REF $R/cfg1.5/arex-c-ab2_nfe$n $MODEL $ST $CFG --solver arex --arex-scheme ab2 --arex-center alpha --nfe $n \
         --profile ${P}_cfg1.5.pt --arex-rho-from ${P}_cfg1.5_rho_ab2.json

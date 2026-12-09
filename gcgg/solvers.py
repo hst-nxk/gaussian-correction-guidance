@@ -549,12 +549,23 @@ def nfe_of(solver, N):
     return 2 * N - 1 if solver == "heun" else (2 * N if solver == "cas" else N)
 
 
-def steps_for_nfe(solver, nfe):
-    """Number of steps N such that the solver uses at most `nfe` evaluations (Heun: 2N - 1; CAS: 2N)."""
+def cas_cost(N, first_step_var=0.0, final_mean=False):
+    """Network evaluations of CAS with N steps: 2 per step (evaluation + JVP), 1 for a first step with a fixed
+    variance (no JVP) and 1 for a final_mean last step (no JVP)."""
+    if N == 1:
+        return 1 if (first_step_var > 0 or final_mean) else 2
+    return 2 * N - int(first_step_var > 0) - int(bool(final_mean))
+
+
+def steps_for_nfe(solver, nfe, first_step_var=0.0, final_mean=False):
+    """Number of steps N such that the solver uses at most `nfe` evaluations (Heun: 2N - 1; CAS: cas_cost)."""
     if solver == "heun":
         return (nfe + 1) // 2
     if solver == "cas":
-        return max(1, nfe // 2)
+        N = 1
+        while cas_cost(N + 1, first_step_var, final_mean) <= nfe:
+            N += 1
+        return N
     return nfe
 
 

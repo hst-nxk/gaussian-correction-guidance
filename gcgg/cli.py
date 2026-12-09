@@ -10,6 +10,11 @@ from .models import load_model
 from .sampling import Method
 
 
+# grids selectable by number (aDDIM and CAS on EDM models): the solver's default, uniform logSNR, and the flow grid
+# sigma = (1 - t) / t uniform in t from 1 / (1 + 80) to 1, whose last step goes from about 0.25 to 0 (EDM's s_max = 80)
+GRID_CHOICES = {0: "", 1: "logsnr", 2: "uniform_t:t_min=0.012345679012345678"}
+
+
 def add_model_args(p):
     g = p.add_argument_group("model")
     g.add_argument("--model", required=True, help="see gcgg/models/__init__.py")
@@ -49,6 +54,9 @@ def add_method_args(p, nfe_required=True):
     g.add_argument("--nfe", type=int, required=nfe_required, default=None)
     g.add_argument("--grid", default="", help="schedules.make spec, e.g. edm, logsnr, uniform_t, quad, cab_edm, "
                                               "'hurault:c=0.006,beta=7', list:<json>; default: the model's grid")
+    g.add_argument("--grid-choice", type=int, default=0, choices=sorted(GRID_CHOICES),
+                   help="grid by number, for held-out selection (select_rho.py --param grid_choice): "
+                        + ", ".join(f"{k} = {v or 'default'}" for k, v in sorted(GRID_CHOICES.items())))
     g.add_argument("--grid-end", default="auto", choices=["auto", "zero", "smin"],
                    help="end of the grid (schedules.py): auto = the solver's convention (sampling.grid_spec)")
     g.add_argument("--order", type=int, default=0)
@@ -107,6 +115,8 @@ def set_option(a, name, v):
     CFG interval a key of CFG_INTERVAL_PRESETS, boolean options are 0 / 1."""
     if name == "variant":
         a.variant = {1: "bh1", 2: "bh2"}[int(round(float(v)))]
+    elif name == "grid_choice":
+        a.grid_choice = int(round(float(v)))
     elif name == "cfg_interval_preset":
         a.cfg_interval_preset = int(round(float(v)))
     else:
@@ -146,7 +156,7 @@ def method_from_args(a):
         if str(a.nfe) not in sel["rho"]:
             raise ValueError(f"{a.arex_rho_from} has no rho for NFE {a.nfe}")
         rho = float(sel["rho"][str(a.nfe)])
-    return Method(solver=a.solver, gc=a.gc, gc_final=a.gc_final, gc_s_min=a.gc_s_min, gc_rank=a.gc_rank, nfe=a.nfe, grid=a.grid, order=a.order, variant=a.variant, gamma=a.gamma,
+    return Method(solver=a.solver, gc=a.gc, gc_final=a.gc_final, gc_s_min=a.gc_s_min, gc_rank=a.gc_rank, nfe=a.nfe, grid=GRID_CHOICES[int(getattr(a, "grid_choice", 0) or 0)] or a.grid, order=a.order, variant=a.variant, gamma=a.gamma,
                   eta=a.eta, prior=a.prior, teleport=a.teleport, center=a.center, arex_scheme=a.arex_scheme,
                   arex_rho=rho, arex_center=a.arex_center, addim_xvar=a.addim_xvar, cas_block=a.cas_block,
                   cas_first_var=a.cas_first_var, cas_jvp=a.cas_jvp, final_mean=bool(a.final_mean), grid_end=a.grid_end, deis_time=a.deis_time,

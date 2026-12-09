@@ -53,6 +53,32 @@ def test_edm_grid_policy(solver, nfe, spec, end, n_int):
     assert (sig[-1] == 0.0) == (end == "zero")
 
 
+@pytest.mark.parametrize("nfe,v,fm,N,cost", [
+    (4, 0.0, False, 2, 4), (5, 0.0, False, 2, 4), (4, 0.1, True, 3, 4), (5, 0.1, True, 3, 4), (6, 0.1, True, 4, 6),
+    (5, 0.0, True, 3, 5), (5, 0.1, False, 3, 5), (10, 0.1, True, 6, 10), (1, 0.1, True, 1, 1)])
+def test_cas_uses_its_whole_budget(nfe, v, fm, N, cost):
+    assert solvers.steps_for_nfe("cas", nfe, v, fm) == N
+    assert solvers.cas_cost(N, v, fm) == cost <= nfe
+    assert solvers.cas_cost(N + 1, v, fm) > nfe
+
+
+def test_grid_choice_for_noise_injecting_baselines():
+    import argparse
+    from gcgg import cli
+    p = argparse.ArgumentParser()
+    cli.add_gauss_args(p)
+    cli.add_method_args(p)
+    a = p.parse_args(["--solver", "addim", "--nfe", "5"])
+    sigs = []
+    for v in (2, 0, 1):                                   # select_rho.py reuses the same namespace
+        cli.set_option(a, "grid_choice", v)
+        sigs.append(build_grid(EDMLike("cpu"), cli.method_from_args(a)))
+    flow, edm, logsnr = sigs
+    assert len(flow) == 6 and flow[0] == pytest.approx(80.0) and flow[-1] == 0.0 and 0.2 < flow[-2] < 0.3
+    assert edm == build_grid(EDMLike("cpu"), Method(solver="addim", nfe=5)) and edm[-1] == pytest.approx(0.002)
+    assert logsnr[-1] == pytest.approx(0.002) and logsnr != edm
+
+
 def test_cab_and_explicit_grids_keep_their_end():
     assert grid_spec(EDMLike("cpu"), Method(solver="cab", nfe=5, grid="cab_edm")) == ("cab_edm", "zero")
     assert grid_spec(EDMLike("cpu"), Method(solver="dpmpp2m", nfe=5, grid="hurault:c=0.01,beta=5")) == \

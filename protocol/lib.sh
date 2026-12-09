@@ -6,12 +6,15 @@
 #   SEEDSETS="0"              seed set k = seeds k*NSAMP .. (k+1)*NSAMP-1 (the same noise for every method);
 #                             SEEDSETS_LARGE="0" for ImageNet-64 and SiT
 #   SEEDSETS_EXTRA="1 2"      further seed sets for the key rows (tier 3), giving mean +- std over three sets
-#   LARGE_SOLVERS="dpmpp2m unipc heun"  solvers with and without GC on ImageNet-64 and SiT (all seven on CIFAR-10)
+#   LARGE_SOLVERS="dpmpp2m dpmpp3m unipc deis ipndm"  solvers with GC and GC-R on ImageNet-64 and SiT
+#   NFES_LARGE="5 10"         NFE budgets on ImageNet-64 and SiT ("4 5 6 8 10" for the full range)
 #   NSAMP=50000 BATCH=250     samples per seed set, batch per GPU (ablations: ABL_NSAMP=10000)
 #   METRICS=inception,dinov2  feature detectors (FID, IS, precision/recall need inception; FD_DINOv2 needs dinov2)
 #   GPUS=0,1,2,3              GPUs of the job queue (default: all visible)
 #   DATA=data                 CIFAR-10 directory (downloaded by torchvision)
-#   IMAGENET=/path/train      ImageNet training images in class folders (ImageNet-64 and SiT)
+#   IMAGENET=/path/train      ImageNet training images in class folders (ImageNet-64 and SiT), or
+#   IMAGENET_SRC=parquet:/path/train-*.parquet@1281167   the parquet shards of benjamin-paine/imagenet-1k-256x256
+#                             (any data.py source spec; @N = number of rows, for random subsets)
 #   DRY=1                     write the job files without running them
 #   QUICK=1                   pipeline check: NFE 5 and 10, one seed set of 10k samples, 2.5k selection samples
 set -euo pipefail
@@ -41,7 +44,8 @@ fi
 NFES_HIGH=${NFES_HIGH:-"15 20"}
 SEEDSETS=${SEEDSETS:-"0"}
 SEEDSETS_EXTRA=${SEEDSETS_EXTRA:-"1 2"}
-LARGE_SOLVERS=${LARGE_SOLVERS:-"dpmpp2m unipc heun"}
+LARGE_SOLVERS=${LARGE_SOLVERS:-"dpmpp2m dpmpp3m unipc deis ipndm"}
+NFES_LARGE=${NFES_LARGE:-"5 10"}
 SEEDSETS_LARGE=${SEEDSETS_LARGE:-"0"}    # ImageNet-64 and SiT (one 50k set; "0 1 2" for three)
 SELSEEDS_LARGE=${SELSEEDS_LARGE:-1000000-1002499}   # held-out seeds on ImageNet (2.5k, as AREX on SiT)
 NSAMP=${NSAMP:-50000}
@@ -50,6 +54,7 @@ METRICS=${METRICS:-inception,dinov2}
 SELSEEDS=${SELSEEDS:-1000000-1009999}    # held-out seeds for parameter selection (AREX rho, teleportation, CAS)
 DATA=${DATA:-data}
 IMAGENET=${IMAGENET:-}
+IMAGENET_SRC=${IMAGENET_SRC:-${IMAGENET:+folder:$IMAGENET}}
 RUNS=${RUNS:-runs/$TAG}                  # QUICK runs never mix with the full study
 PROF=${PROF:-profiles/$TAG}              # AREX profiles and held-out selections of this study
 NFE_LIST=$(echo $NFES | tr ' ' ',')
@@ -69,10 +74,32 @@ need() {   # files that must exist (a warning only with DRY=1)
 }
 
 need_imagenet() {
-    if [ -z "$IMAGENET" ] || [ ! -d "$IMAGENET" ]; then
-        echo "set IMAGENET=/path/to/imagenet/train (class folders)" >&2
+    local ok=1 pat
+    case "$IMAGENET_SRC" in
+        folder:*) [ -d "${IMAGENET_SRC#folder:}" ] || ok=0 ;;
+        parquet:*) pat=${IMAGENET_SRC#parquet:}; pat=${pat%@*}; compgen -G "$pat" > /dev/null || ok=0 ;;
+        "") ok=0 ;;
+    esac
+    if [ $ok = 0 ]; then
+        echo "set IMAGENET=/path/to/imagenet/train (class folders) or IMAGENET_SRC=parquet:<glob>@1281167" >&2
         [ "${DRY:-0}" = 1 ] || exit 1
     fi
+}
+
+# held-out selection of the GC rank (GC-R): $1 model args, $2 profile prefix, $3 solvers; needs RSEL and GC_RANKS.
+# UniPC selects its variant jointly with the rank.
+GC_RANKS=${GC_RANKS:-"0.01,0.03,0.1,0.3,0"}
+gc_rank_jobs() {
+    local s
+    for s in $3; do
+        if [ $s = unipc ]; then
+            raw "[ -f ${2}_gcrank_$s.json ] || $RSEL $1 --solver $s --gc --param variant,gc_rank" \
+                "--values '1,2;$GC_RANKS' --out ${2}_gcrank_$s.json"
+        else
+            raw "[ -f ${2}_gcrank_$s.json ] || $RSEL $1 --solver $s --gc --param gc_rank --values $GC_RANKS" \
+                "--out ${2}_gcrank_$s.json"
+        fi
+    done
 }
 
 # now COMMAND...: run a preparation step in this shell (printed only with DRY=1)

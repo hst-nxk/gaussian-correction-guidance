@@ -40,7 +40,10 @@ Manual steps:
   `edm-cifar10-32x32-uncond-vp` from [their Google Drive](https://drive.google.com/drive/folders/1sWq-htX9c3Xdajmo1BG-QvkbaeVtJqaq)
   into `third_party/DPM-Solver-v3/codebases/edm/statistics/`. Without it the DPM-Solver-v3 runs are skipped.
 * **ImageNet** (ImageNet-64 and SiT): the training images in class folders (`n01440764/...`), passed as
-  `IMAGENET=/path/to/train`. Images are center-cropped and resized as in ADM / EDM2.
+  `IMAGENET=/path/to/train`. Images are center-cropped and resized as in ADM / EDM2. Alternatively, the 40 train
+  shards (17.6 GB) of the Hugging Face dataset `benjamin-paine/imagenet-1k-256x256` (ImageNet terms of access apply),
+  passed as `IMAGENET_SRC='parquet:/path/data/train-*.parquet@1281167'` (needs `pyarrow`); ImageNet-64 is then
+  obtained from the 256x256 images with the same center_crop_arr.
 * **No internet on the GPU nodes**: pre-fetch the DINOv2 detector and the SD-VAE once:
   ```bash
   python -c "import torch; torch.hub.load('facebookresearch/dinov2:main', 'dinov2_vitl14', trust_repo=True)"

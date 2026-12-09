@@ -30,21 +30,8 @@ GG="--gg 0.1 --gg-interval 0.1,0.7"
 SEL="python scripts/select_rho.py --nfes $NFE_LIST --sel-seeds $SELSEEDS --ref $REF $ST"
 # the selections that protocol/40_extend.sh also uses at 15 and 20 NFE cover SEL_NFES
 SELX="python scripts/select_rho.py --nfes $SEL_NFE_LIST --sel-seeds $SELSEEDS --ref $REF $ST"
-# GC rank: 2.5k held-out samples per candidate (as AREX on SiT); 0 = all directions (the full GC)
-GC_RANKS=${GC_RANKS:-"0.01,0.03,0.1,0.3,0"}
+# GC rank (lib.sh gc_rank_jobs): 2.5k held-out samples per candidate (as AREX on SiT); 0 = all directions (full GC)
 RSEL="python scripts/select_rho.py --nfes $NFE_LIST --sel-seeds ${RSELSEEDS:-1000000-1002499} --ref $REF $ST"
-gc_rank_jobs() {   # $1 model args, $2 profile prefix, $3 solvers
-    local s
-    for s in $3; do
-        if [ $s = unipc ]; then
-            raw "[ -f ${2}_gcrank_$s.json ] || $RSEL $1 --solver $s --gc --param variant,gc_rank" \
-                "--values '1,2;$GC_RANKS' --out ${2}_gcrank_$s.json"
-        else
-            raw "[ -f ${2}_gcrank_$s.json ] || $RSEL $1 --solver $s --gc --param gc_rank --values $GC_RANKS" \
-                "--out ${2}_gcrank_$s.json"
-        fi
-    done
-}
 GC_SOLVERS="ddim dpmpp2m dpmpp3m unipc deis ipndm"
 jobs_begin prep_cifar10
 for M in uvp cvp otcfm; do
@@ -83,14 +70,21 @@ for M in uvp cvp otcfm; do
         continue
     fi
     # unconditional models: aDDIM x_var(s) calibrated on training images, then whether its last step is plain DDIM;
-    # held-out selection of the teleportation level, and of the CAS first-step variance and last step
+    # held-out selection of the teleportation level, and of the CAS first-step variance and last step.  aDDIM and CAS
+    # inject a scalar posterior variance that inflates the low-variance directions and rely on a last step from a
+    # large noise level to 0 to remove it (cli.GRID_CHOICES): on EDM their grid is selected as well (0 = EDM rho = 7
+    # to s_min, 1 = logSNR, 2 = uniform flow time to 0); flow models keep their grid.
+    ADDIM_P="final_mean"; ADDIM_V="0,1"; CAS_P="cas_first_var,final_mean"; CAS_V="0,0.1;0,1"
+    if [ $M = uvp ]; then
+        ADDIM_P="$ADDIM_P,grid_choice"; ADDIM_V="$ADDIM_V;0,1,2"; CAS_P="$CAS_P,grid_choice"; CAS_V="$CAS_V;0,1,2"
+    fi
     raw "( [ -f stats/addim_cifar10_$M.json ] || python scripts/calibrate_addim.py $MODEL --data cifar10:$DATA" \
         "--out stats/addim_cifar10_$M.json ) && ( [ -f ${P}_addim.json ] || $SEL $MODEL --solver addim" \
-        "--addim-xvar stats/addim_cifar10_$M.json --param final_mean --values 0,1 --out ${P}_addim.json )"
+        "--addim-xvar stats/addim_cifar10_$M.json --param $ADDIM_P --values '$ADDIM_V' --out ${P}_addim.json )"
     raw "[ -f ${P}_tele.json ] || $SEL $MODEL --solver dpmpp2m --param teleport --values 2,5,10,20,40" \
         "--out ${P}_tele.json"
-    raw "[ -f ${P}_cas.json ] || $SEL $MODEL --solver cas --param cas_first_var,final_mean" \
-        "--values '0,0.1;0,1' --out ${P}_cas.json"
+    raw "[ -f ${P}_cas.json ] || $SEL $MODEL --solver cas --param $CAS_P" \
+        "--values '$CAS_V' --out ${P}_cas.json"
 done
 # I-CFM: AREX profile and rho at the study's NFEs (files apart from protocol/06's 4/8/16-NFE reproduction), UniPC
 # variant, GC rank
