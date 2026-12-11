@@ -71,6 +71,8 @@ bash protocol/00_prepare_cifar10.sh && bash protocol/10_cifar10.sh && bash proto
 # tier 2: ImageNet-64 and SiT-XL/2 (DPM-Solver++(2M), UniPC, Heun with and without GC, the baselines, guidance)
 bash protocol/01_prepare_imagenet64.sh && bash protocol/20_imagenet64.sh
 bash protocol/02_prepare_sit256.sh     && bash protocol/30_sit256.sh
+# (02 first runs 03_gc_rank_off.sh: GC-R selections made before the no-GC candidate R = 0 existed gain it, and the
+#  runs whose selection changed are sampled again; SKIP_GC_OFF=1 skips this)
 # tier 3: CIFAR-10 at 15 and 20 NFE and two more seed sets for the key rows; ablations (10k samples); GMMs (CPU)
 bash protocol/40_extend.sh && bash protocol/50_ablations.sh && bash protocol/60_gmm.sh
 ```
@@ -78,7 +80,8 @@ bash protocol/40_extend.sh && bash protocol/50_ablations.sh && bash protocol/60_
 Settings (environment variables, see `protocol/lib.sh`): `NFES` (main budgets, default `4 5 6 8 10`), `NFES_HIGH`
 (`15 20`, tier 3), `SEEDSETS` (`0`: one set of `NSAMP=50000` seeds shared by all methods), `SEEDSETS_EXTRA`
 (`1 2`, tier 3: mean and standard deviation over three sets for the key rows), `SEEDSETS_LARGE` (`0` for ImageNet-64
-and SiT), `LARGE_SOLVERS` (`dpmpp2m unipc heun` on ImageNet-64 and SiT), `ABL_NSAMP` (`10000` for ablations),
+and SiT), `LARGE_SOLVERS` (`dpmpp2m dpmpp3m unipc deis ipndm` on ImageNet-64 and SiT), `GC_RANKS` (GC-R candidates R/d:
+`-1,0.01,0.03,0.1,0.3,0`, where -1 is no GC and 0 all directions), `ABL_NSAMP` (`10000` for ablations),
 `GPUS`, `BATCH`, `METRICS`, `DRY=1` (write the job files only), `QUICK=1`, `ANFES` (ablation budgets, `5 10`).
 
 Job counts of the full study (`DRY=1`): CIFAR-10 340 (tier 1) + 184 (tier 3), ImageNet-64 156, SiT 155, ablations

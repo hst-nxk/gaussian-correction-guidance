@@ -156,7 +156,10 @@ def method_from_args(a):
         if str(a.nfe) not in sel["rho"]:
             raise ValueError(f"{a.arex_rho_from} has no rho for NFE {a.nfe}")
         rho = float(sel["rho"][str(a.nfe)])
-    return Method(solver=a.solver, gc=a.gc, gc_final=a.gc_final, gc_s_min=a.gc_s_min, gc_rank=a.gc_rank, nfe=a.nfe, grid=GRID_CHOICES[int(getattr(a, "grid_choice", 0) or 0)] or a.grid, order=a.order, variant=a.variant, gamma=a.gamma,
+    # gc_rank < 0 is the "no GC" candidate of the held-out rank selection (GC-R with R = 0)
+    gc_off = bool(a.gc_rank) and a.gc_rank < 0
+    return Method(solver=a.solver, gc=a.gc and not gc_off, gc_final=a.gc_final, gc_s_min=a.gc_s_min,
+                  gc_rank=0.0 if gc_off else a.gc_rank, nfe=a.nfe, grid=GRID_CHOICES[int(getattr(a, "grid_choice", 0) or 0)] or a.grid, order=a.order, variant=a.variant, gamma=a.gamma,
                   eta=a.eta, prior=a.prior, teleport=a.teleport, center=a.center, arex_scheme=a.arex_scheme,
                   arex_rho=rho, arex_center=a.arex_center, addim_xvar=a.addim_xvar, cas_block=a.cas_block,
                   cas_first_var=a.cas_first_var, cas_jvp=a.cas_jvp, final_mean=bool(a.final_mean), grid_end=a.grid_end, deis_time=a.deis_time,

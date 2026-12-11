@@ -10,6 +10,10 @@
 # samples per class (default 25, as AREX; 5 with QUICK) with DPM-Solver++(3M) at 50 NFE, their Gaussian fit, and
 # AREX-C's alpha, profile and rho on it.
 source "$(dirname "$0")/lib.sh"
+# first the no-GC candidate of GC-R for the CIFAR-10 and ImageNet-64 selections made before it existed
+if [ "${SKIP_GC_OFF:-0}" != 1 ] && [ "${DRY:-0}" != 1 ]; then
+    bash "$(dirname "$0")/03_gc_rank_off.sh" || exit 1
+fi
 NFES=$NFES_LARGE
 NFE_LIST=$(echo $NFES | tr ' ' ',')
 need_imagenet

@@ -220,6 +220,110 @@ def test_cfg_interval_presets_and_selection(tmp_path):
     assert abs(t.w - 2.0) < 1e-12 and abs(t.t_lo - 1 / 2.61) < 1e-12 and abs(t.t_hi - 1 / 1.19) < 1e-12
 
 
+def test_gc_rank_selection_can_switch_gc_off(tmp_path):
+    """gc_rank = -1 is the no-GC candidate of GC-R; select_rho.py reuses one namespace, so the candidates after it
+    must have GC again.  stale_rsel.py flags a run whose selection changed after sampling."""
+    import json
+    import os
+    import subprocess
+    import sys
+    cli, a = _args("--solver", "unipc", "--nfe", "5", "--gc")
+    got = []
+    for r in (-1, 0.01, 0, -1):
+        cli.set_option(a, "gc_rank", r)
+        m = cli.method_from_args(a)
+        got.append((m.gc, m.gc_rank))
+    assert got == [(False, 0.0), (True, 0.01), (True, 0.0), (False, 0.0)]
+    sel = tmp_path / "x_gcrank_unipc.json"
+    sel.write_text(json.dumps({"param": "variant,gc_rank", "best": {"5": [1.0, -1.0]}}))
+    cli, a = _args("--solver", "unipc", "--nfe", "5", "--gc", "--select-from", str(sel))
+    m = cli.method_from_args(a)
+    assert (m.gc, m.variant) == (False, "bh1") and m.tag() == cli.method_from_args(_args(
+        "--solver", "unipc", "--nfe", "5", "--variant", "bh1")[1]).tag()
+    import dataclasses
+    for name, best, stale in (("same", [1.0, -1.0], False), ("old", [1.0, 0.01], True)):
+        cli, a = _args("--solver", "unipc", "--nfe", "5", "--gc", "--select-from", str(sel))
+        cli.set_option(a, "variant", best[0])
+        cli.set_option(a, "gc_rank", best[1])
+        a.select_from = ""
+        md = dataclasses.asdict(cli.method_from_args(a))
+        md["terms"] = []
+        run = tmp_path / "runs" / name / "s0"
+        run.mkdir(parents=True)
+        args = vars(a) | {"select_from": str(sel)}
+        (run / "config.json").write_text(json.dumps({"args": args, "method": md}))
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    out = subprocess.run([sys.executable, os.path.join(root, "scripts", "stale_rsel.py"), str(tmp_path / "runs"),
+                          "--stale-root", str(tmp_path / "stale")], capture_output=True, text=True, check=True).stdout
+    assert "1 stale run(s)" in out
+    assert (tmp_path / "runs" / "same" / "s0").exists() and not (tmp_path / "runs" / "old" / "s0").exists()
+    assert (tmp_path / "stale" / "old" / "s0" / "config.json").exists()
+
+
+def test_select_rho_extend_evaluates_only_new_candidates(tmp_path, monkeypatch):
+    """--extend keeps the FIDs of an existing selection, evaluates only the missing candidates and selects again."""
+    import importlib.util
+    import json
+    import os
+    import sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    spec = importlib.util.spec_from_file_location("select_rho", os.path.join(root, "scripts", "select_rho.py"))
+    sr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sr)
+    seen = []
+
+    class FakeModel:
+        def decode(self, y):
+            return y
+
+    class FakeSampler:
+        def __init__(self, model, method, *rest):
+            self.m = method
+
+        def sample(self, seeds):
+            seen.append((self.m.nfe, self.m.gc, self.m.gc_rank))
+            return torch.zeros(len(seeds), 2), None, self.m.nfe
+
+    class FakeInc:
+        dim = 2
+
+        def __init__(self, *a, **k):
+            pass
+
+        def features(self, x):
+            return x
+
+    class FakeAcc:
+        def __init__(self, *a):
+            self.n, self.s1, self.s2 = 0, torch.zeros(1), torch.zeros(1)
+
+        def add(self, f):
+            pass
+
+    ref = tmp_path / "ref.pt"
+    torch.save({"inception": {"mu": np.zeros(2), "sigma": np.eye(2)}}, ref)
+    monkeypatch.setattr(sr.cli, "load_from_args", lambda a, d: (FakeModel(), None, None, None, None))
+    monkeypatch.setattr(sr, "Sampler", FakeSampler)
+    monkeypatch.setattr(sr.metrics, "InceptionDetector", FakeInc)
+    monkeypatch.setattr(sr.metrics, "StatsAccumulator", FakeAcc)
+    monkeypatch.setattr(sr.metrics, "mu_sigma", lambda n, s1, s2: (None, None))
+    monkeypatch.setattr(sr.metrics, "frechet_distance", lambda *a: 1.0)    # the new candidate: FID 1
+    out = tmp_path / "sel.json"
+    out.write_text(json.dumps({"param": "gc_rank", "best": {"5": 0.01, "10": 0.3}, "n_sel": 4, "values": "0.01,0.3",
+                               "fid": {"5": {"0.01": 3.0, "0.3": 2.0}, "10": {"0.01": 0.5, "0.3": 0.7}}}))
+    argv = ["select_rho.py", "--model", "x", "--solver", "dpmpp2m", "--gc", "--nfes", "5,10", "--sel-seeds", "0-3",
+            "--ref", str(ref), "--param", "gc_rank", "--values=-1,0.01,0.3", "--extend", "--out", str(out)]
+    monkeypatch.setattr(sys, "argv", argv)
+    sr.main()
+    res = json.loads(out.read_text())
+    assert seen == [(5, False, 0.0), (10, False, 0.0)]
+    assert res["best"] == {"5": -1.0, "10": 0.01}
+    assert res["fid"]["5"] == {"0.01": 3.0, "0.3": 2.0, "-1.0": 1.0}
+    seen.clear()
+    sr.main()                                             # nothing left to evaluate: the file stays as it is
+    assert seen == [] and json.loads(out.read_text()) == res
+
+
 def test_autoguidance_is_edm2_lerp():
     """EDM2: gnet(x).lerp(net(x), g) = D + (g - 1) (D - D_guide)."""
     cli, a = _args("--solver", "dpmpp2m", "--nfe", "5", "--autog", "1.7")

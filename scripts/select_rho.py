@@ -13,6 +13,7 @@ any method option is selected the same way (teleportation level, CAS first-step 
 Any other method option (guidance, grid, AREX-C) is passed through unchanged."""
 import argparse
 import itertools
+import json
 import os
 import sys
 
@@ -40,6 +41,8 @@ def main():
     p.add_argument("--inception", default="ckpt/inception-2015-12-05.pt")
     p.add_argument("--batch", type=int, default=250)
     p.add_argument("--out", required=True)
+    p.add_argument("--extend", action="store_true",
+                   help="--out exists: evaluate only the candidates it lacks and select again over all of them")
     a = p.parse_args()
     if a.param == "arex_rho":
         a.solver = "arex"
@@ -51,6 +54,13 @@ def main():
     if len(lists) != len(params):
         raise SystemExit(f"{len(params)} parameters but {len(lists)} value lists")
     values = list(itertools.product(*lists))
+    key = lambda combo: str(combo[0] if len(combo) == 1 else ",".join(f"{v:g}" for v in combo))  # noqa: E731
+    if a.extend and os.path.exists(a.out):
+        with open(a.out) as f:
+            done = json.load(f)["fid"]
+        if all(key(c) in done.get(str(n), {}) for n in a.nfes.split(",") for c in values):
+            print(f"{a.out}: every candidate already evaluated")
+            return
     utils.setup_torch()
     device = utils.pick_device(0)
     ref = torch.load(a.ref, map_location="cpu", weights_only=False)["inception"]
@@ -63,15 +73,26 @@ def main():
            "values": a.values or a.rhos, "nfes": a.nfes}
     part = a.out + ".part"      # progress; a.out itself appears only when every NFE is done, so that the
     #                             protocols' "[ -f out ] || select" never reuses an interrupted selection
+    old = None
+    if a.extend and os.path.exists(a.out):
+        with open(a.out) as f:
+            old = json.load(f)
+        if old["param"] != a.param or old.get("n_sel") != len(seeds):
+            raise SystemExit(f"{a.out}: selected {old['param']} on {old.get('n_sel')} seeds, not {a.param} on "
+                             f"{len(seeds)}")
+        res["fid"] = old["fid"]
+        res["values"] = old.get("values", "") + " + " + res["values"]
     if a.param == "arex_rho":
         res["rho"], res["scheme"] = res["best"], a.arex_scheme
     for nfe in [int(v) for v in a.nfes.split(",")]:
-        res["fid"][str(nfe)] = {}
+        res["fid"].setdefault(str(nfe), {})
         for combo in values:
+            rho = key(combo)
+            if rho in res["fid"][str(nfe)]:
+                continue
             a.nfe, a.arex_rho_from, a.select_from = nfe, "", ""
             for name, v in zip(params, combo):
                 cli.set_option(a, name, v)
-            rho = combo[0] if len(combo) == 1 else ",".join(f"{v:g}" for v in combo)
             sampler = Sampler(model, cli.method_from_args(a), G, gnet, a.labels, profile, alpha)
             acc = metrics.StatsAccumulator(inc.dim, device)
             ok = True

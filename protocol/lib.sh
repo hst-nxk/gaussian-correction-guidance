@@ -87,17 +87,17 @@ need_imagenet() {
 }
 
 # held-out selection of the GC rank (GC-R): $1 model args, $2 profile prefix, $3 solvers; needs RSEL and GC_RANKS.
-# UniPC selects its variant jointly with the rank.
-GC_RANKS=${GC_RANKS:-"0.01,0.03,0.1,0.3,0"}
+# UniPC selects its variant jointly with the rank.  Candidates R/d: -1 = no GC (R = 0), 0 = all directions (full GC).
+# --extend: an existing selection only gains the candidates it lacks (the no-GC candidate was added later).
+GC_RANKS=${GC_RANKS:-"-1,0.01,0.03,0.1,0.3,0"}
 gc_rank_jobs() {
     local s
     for s in $3; do
         if [ $s = unipc ]; then
-            raw "[ -f ${2}_gcrank_$s.json ] || $RSEL $1 --solver $s --gc --param variant,gc_rank" \
-                "--values '1,2;$GC_RANKS' --out ${2}_gcrank_$s.json"
-        else
-            raw "[ -f ${2}_gcrank_$s.json ] || $RSEL $1 --solver $s --gc --param gc_rank --values $GC_RANKS" \
+            raw "$RSEL $1 --solver $s --gc --param variant,gc_rank --values '1,2;$GC_RANKS' --extend" \
                 "--out ${2}_gcrank_$s.json"
+        else
+            raw "$RSEL $1 --solver $s --gc --param gc_rank --values=$GC_RANKS --extend --out ${2}_gcrank_$s.json"
         fi
     done
 }
