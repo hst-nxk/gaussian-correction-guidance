@@ -24,6 +24,9 @@ export PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}"
 # downloads of torch.hub (DINOv2) and Hugging Face (SD-VAE, DDPM) stay inside the project, not in a shared ~/.cache
 export TORCH_HOME=${TORCH_HOME:-$ROOT/.cache/torch}
 export HF_HOME=${HF_HOME:-$ROOT/.cache/huggingface}
+# the GPU is shared: let PyTorch grow and release segments instead of caching fragmented blocks (memory layout
+# only; the computation and the results are unchanged)
+export PYTORCH_CUDA_ALLOC_CONF=${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}
 
 if [ "${QUICK:-0}" = 1 ]; then
     NFES=${NFES:-"5 10"}

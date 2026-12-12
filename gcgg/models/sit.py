@@ -87,7 +87,9 @@ class SiTModel(FlowModel):
         return x + (1 - t) * vc, x + (1 - t) * vu
 
     @torch.no_grad()
-    def decode(self, y, chunk=50):
+    def decode(self, y, chunk=16):
+        """Latents -> uint8 images, `chunk` at a time: every image is decoded on its own (group norm, no batch
+        statistics), so the chunk only bounds the decoder's activation memory (about 0.2 GB per image at 256 x 256)."""
         out = []
         for z in y.split(chunk):
             with torch.autocast("cuda", dtype=self.dtype, enabled=self.dtype is not None and self.device.type == "cuda"):
