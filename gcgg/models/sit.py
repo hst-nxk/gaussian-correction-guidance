@@ -96,11 +96,15 @@ class SiTModel(FlowModel):
         return torch.cat(out)
 
     @torch.no_grad()
-    def encode(self, img_u8, generator=None):
-        """uint8 images (B, 3, 256, 256) -> scaled latents (B, 4096) (a sample of the posterior, as in training)."""
-        x = img_u8.to(self.device, torch.float32) / 127.5 - 1
-        dist = self.vae.encode(x).latent_dist
-        return (dist.sample(generator=generator) * LATENT_SCALE).reshape(x.shape[0], -1)
+    def encode(self, img_u8, generator=None, chunk=32):
+        """uint8 images (B, 3, 256, 256) -> scaled latents (B, 4096) (a sample of the posterior, as in training),
+        `chunk` images at a time (see VAEOnly.encode)."""
+        out = []
+        for i in range(0, img_u8.shape[0], chunk):
+            x = img_u8[i:i + chunk].to(self.device, torch.float32) / 127.5 - 1
+            dist = self.vae.encode(x).latent_dist
+            out.append((dist.sample(generator=generator) * LATENT_SCALE).reshape(x.shape[0], -1))
+        return torch.cat(out)
 
 
 class VAEOnly:
@@ -113,7 +117,12 @@ class VAEOnly:
         self.vae = AutoencoderKL.from_pretrained(src).to(self.device).eval().requires_grad_(False)
 
     @torch.no_grad()
-    def encode(self, img_u8, generator=None):
-        x = img_u8.to(self.device, torch.float32) / 127.5 - 1
-        dist = self.vae.encode(x).latent_dist
-        return (dist.sample(generator=generator) * LATENT_SCALE).reshape(x.shape[0], -1)
+    def encode(self, img_u8, generator=None, chunk=32):
+        """Latents of uint8 images, encoded `chunk` images at a time (the encoder's activations at 256 x 256 take
+        about 35 MB per image, so a whole fitting batch with its flips would not fit on a 24 GB GPU)."""
+        out = []
+        for i in range(0, img_u8.shape[0], chunk):
+            x = img_u8[i:i + chunk].to(self.device, torch.float32) / 127.5 - 1
+            dist = self.vae.encode(x).latent_dist
+            out.append((dist.sample(generator=generator) * LATENT_SCALE).reshape(x.shape[0], -1))
+        return torch.cat(out)
