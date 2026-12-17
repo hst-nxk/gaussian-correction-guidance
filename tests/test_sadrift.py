@@ -16,6 +16,16 @@ HAVE = os.path.isdir(os.path.join(TP, "SADrift", "src", "sadrift"))
 need = pytest.mark.skipif(not HAVE, reason="third_party/SADrift missing (bash setup_third_party.sh)")
 
 
+@pytest.fixture(autouse=True)
+def float32_default():
+    """conftest.py makes float64 the default for the exactness tests; SADrift and SiT run in float32 (the default of
+    sample.py), so these tests do too."""
+    old = torch.get_default_dtype()
+    torch.set_default_dtype(torch.float32)
+    yield
+    torch.set_default_dtype(old)
+
+
 class TinyNet(torch.nn.Module):
     """A smooth, label- and time-dependent velocity field with SiT's call signature (4 latent channels)."""
     patch_size = 2
@@ -23,8 +33,8 @@ class TinyNet(torch.nn.Module):
     def __init__(self, classes=1000):                    # + SiT's null label 1000, which SADrift hard-codes
         super().__init__()
         g = torch.Generator().manual_seed(0)
-        self.A = torch.nn.Parameter(0.3 * torch.randn(4, 4, generator=g))
-        self.emb = torch.nn.Parameter(torch.randn(classes + 1, 4, generator=g))
+        self.A = torch.nn.Parameter(0.3 * torch.randn(4, 4, generator=g, dtype=torch.float32))
+        self.emb = torch.nn.Parameter(torch.randn(classes + 1, 4, generator=g, dtype=torch.float32))
 
     def forward(self, x, t, y):
         h = torch.einsum("ij,bjhw->bihw", self.A, x) * (1 + t)[:, None, None, None]
