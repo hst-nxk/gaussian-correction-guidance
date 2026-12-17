@@ -39,6 +39,7 @@ class SiTModel(FlowModel):
                  pag_layers=(13,), name="sit-xl2-256"):
         super().__init__(device)
         repo_dir = os.path.abspath(repo_dir)
+        self.third_party = os.path.dirname(repo_dir)          # SADrift's released sampler lives next to SiT
         if repo_dir not in sys.path:
             sys.path.insert(0, repo_dir)
         from models import SiT_models                        # SiT repository (third_party/SiT)

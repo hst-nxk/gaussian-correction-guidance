@@ -45,7 +45,9 @@ def add_gauss_args(p):
 def add_method_args(p, nfe_required=True):
     g = p.add_argument_group("method")
     g.add_argument("--solver", default="dpmpp2m",
-                   help="ddim dpmpp2m dpmpp3m unipc deis ipndm heun cab addim ge ge2m ddim_eta cas arex")
+                   help="ddim dpmpp2m dpmpp3m unipc deis ipndm heun cab addim ge ge2m ddim_eta cas arex sadrift")
+    g.add_argument("--sadrift-strength", type=float, default=0.75, help="SADrift drift strength in [0, 1)")
+    g.add_argument("--sadrift-ou", action="store_true", help="SADrift with its optional calibrated OU variant")
     g.add_argument("--gc", action="store_true", help="Gaussian correction")
     g.add_argument("--gc-final", action="store_true", help="also correct the final step to s = 0 (ablation)")
     g.add_argument("--gc-s-min", type=float, default=0.0, help="GC only on steps ending at s >= this (ablation)")
@@ -163,7 +165,7 @@ def method_from_args(a):
                   eta=a.eta, prior=a.prior, teleport=a.teleport, center=a.center, arex_scheme=a.arex_scheme,
                   arex_rho=rho, arex_center=a.arex_center, addim_xvar=a.addim_xvar, cas_block=a.cas_block,
                   cas_first_var=a.cas_first_var, cas_jvp=a.cas_jvp, final_mean=bool(a.final_mean), grid_end=a.grid_end, deis_time=a.deis_time,
-                  terms=terms)
+                  sadrift_strength=a.sadrift_strength, sadrift_ou=bool(a.sadrift_ou), terms=terms)
 
 
 def load_from_args(a, device):

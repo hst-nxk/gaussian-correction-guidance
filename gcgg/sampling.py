@@ -40,6 +40,8 @@ class Method:
     deis_time: str = "auto"           # DEIS basis time: vp (tAB) | flow | s (rho-AB) | auto (vp on EDM models, flow on
                                       # flow-matching models, s otherwise)
     grid_end: str = "auto"            # auto (grid_spec) | zero | smin (ablation of the convention, EDM grids)
+    sadrift_strength: float = 0.75   # SADrift (solver 'sadrift', SiT only): drift strength (0 = raw Heun)
+    sadrift_ou: bool = False          # SADrift: the authors' optional calibrated OU variant
     final_mean: bool = False          # aDDIM / CAS: the last step uses the posterior mean D (plain DDIM) instead of
                                       # the inflated / sampled update of the paper (held-out choice, see solvers.py)
     terms: list = field(default_factory=list)   # guidance.Term list
@@ -60,6 +62,8 @@ class Method:
             t += f"-b{self.cas_block}-v{self.cas_first_var:g}"
         if self.solver == "deis" and self.deis_time != "auto":
             t += f"-{self.deis_time}"
+        if self.solver == "sadrift":
+            t += f"-s{self.sadrift_strength:g}" + ("-ou" if self.sadrift_ou else "")
         if self.solver in ("addim", "cas") and self.final_mean:
             t += "-fmean"
         if self.gc:
@@ -215,7 +219,14 @@ class Sampler:
 
     def __init__(self, model, method, G=None, gnet=None, labels="balanced", profile=None, alpha=None):
         self.model, self.m, self.G, self.gnet, self.labels_mode = model, method, G, gnet, labels
-        self.sig = build_grid(model, method)
+        if method.solver == "sadrift":                       # its own uniform grid in t (gcgg/sadrift.py)
+            from .sadrift import nodes_for_nfe
+            if method.gc or method.prior != "model" or method.teleport or not str(getattr(model, "name", "")).startswith("sit"):
+                raise ValueError("SADrift runs as released: SiT, no GC, model prior, no teleportation")
+            n = nodes_for_nfe(method.nfe)
+            self.sig = [float(k) / (n - 1) for k in range(n)]   # t, not sigma
+        else:
+            self.sig = build_grid(model, method)
         self.sur = None
         self.alpha = alpha
         if method.solver == "arex":
@@ -260,6 +271,12 @@ class Sampler:
                 with timer("network"):
                     return _inner(y, s)
             den.nfe_source = inner
+        if m.solver == "sadrift":
+            from . import sadrift
+            if labels is None:
+                raise ValueError("SADrift needs class labels")
+            y, nfe = sadrift.sample(model, xi, labels, m, timer, getattr(model, "third_party", "third_party"))
+            return y, labels, nfe
         y = self.initial(xi, centers)
         if m.solver == "arex":
             y = arex_mod.sample(den, y, self.sig, self.sur, m.arex_scheme, m.arex_rho, center=centers,

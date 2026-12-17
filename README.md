@@ -78,6 +78,12 @@ bash protocol/40_extend.sh && bash protocol/50_ablations.sh && bash protocol/60_
 # follow-up (after 20 and 30): GC-R with the time restriction gc_s_min selected jointly with the rank on ImageNet-64,
 # and base UniPC with the variant B(h) = h on SiT-XL/2 (results/gc_smin_selected_<TAG>.txt)
 bash protocol/45_followup.sh
+# review controls on CIFAR-10: converged-ODE FID, a second held-out draw for the GC-R selection, UniPC with a
+# fixed variant (results/gc_rank_draw2_<TAG>.txt, results/cifar10_review_<TAG>.csv, results/cifar10_unipcfix_<TAG>.csv)
+bash protocol/46_review.sh
+# SADrift (NeurIPS 2026) on SiT-XL/2 through the authors' released sampler (needs setup_third_party.sh), with its
+# strength selected on held-out seeds, plus checks against its release (results/sadrift_selected_<TAG>.txt)
+bash protocol/47_sadrift.sh
 ```
 
 Settings (environment variables, see `protocol/lib.sh`): `NFES` (main budgets, default `4 5 6 8 10`), `NFES_HIGH`

@@ -414,3 +414,17 @@ def test_hurault_grid_is_their_generalized_schedule(c, beta, N):
     t = np.linspace(1.0, 0.0, N + 1)
     ref = np.sqrt(np.maximum((a + t * (b - a)) ** (2 * beta) - c, 0.0))
     assert np.allclose(schedules.hurault(N, c, beta, s_max), ref, rtol=1e-12, atol=1e-8)   # t = 0: rounding in ref
+
+
+def test_restrict_sel_fixes_a_parameter():
+    """restrict_sel.py keeps the candidates with the fixed value and selects the best of them per NFE."""
+    import importlib.util
+    import os
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    spec = importlib.util.spec_from_file_location("restrict_sel", os.path.join(root, "scripts", "restrict_sel.py"))
+    rs = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rs)
+    sel = {"param": "variant,gc_rank", "best": {"5": [1.0, 0.1]},
+           "fid": {"5": {"1,-1": 4.0, "1,0.1": 3.0, "2,-1": 3.5, "2,0.1": 5.0}}}
+    assert rs.restrict(sel, {"variant": "2"})["best"] == {"5": [2.0, -1.0]}
+    assert rs.restrict(sel, {"variant": "1"})["fid"]["5"] == {"1,-1": 4.0, "1,0.1": 3.0}
