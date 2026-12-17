@@ -324,6 +324,78 @@ def test_select_rho_extend_evaluates_only_new_candidates(tmp_path, monkeypatch):
     assert seen == [] and json.loads(out.read_text()) == res
 
 
+def test_seed_gcsmin_matches_select_rho_keys(tmp_path, monkeypatch):
+    """seed_gcsmin.py turns a rank selection into a (rank, s_min) selection whose keys select_rho.py --extend
+    recognises: only GC with s_min > 0 is evaluated, and gc_s_min reaches the method."""
+    import importlib.util
+    import json
+    import os
+    import sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    def load(name):
+        spec = importlib.util.spec_from_file_location(name, os.path.join(root, "scripts", name + ".py"))
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        return m
+
+    sg, sr = load("seed_gcsmin"), load("select_rho")
+    src, out = tmp_path / "gcrank.json", tmp_path / "gcsmin.json"
+    src.write_text(json.dumps({"param": "variant,gc_rank", "best": {"5": [2.0, -1.0]}, "n_sel": 4, "values": "x",
+                               "fid": {"5": {"1,-1": 4.0, "1,0.1": 3.0, "2,-1": 2.0, "2,0.1": 5.0}}}))
+    sg.seed(str(src), str(out), [1.0, 5.0])
+    seeded = json.loads(out.read_text())
+    assert seeded["param"] == "variant,gc_rank,gc_s_min" and seeded["best"]["5"] == [2.0, -1.0, 0.0]
+    assert set(seeded["fid"]["5"]) == {"1,-1,0", "1,0.1,0", "2,-1,0", "2,0.1,0", "1,-1,1", "1,-1,5", "2,-1,1",
+                                       "2,-1,5"}
+    assert not sg.needs_run(str(out), 5)
+    seen = []
+
+    class FakeSampler:
+        def __init__(self, model, method, *rest):
+            self.m = method
+
+        def sample(self, seeds):
+            seen.append((self.m.variant, self.m.gc_rank, self.m.gc_s_min))
+            return torch.zeros(len(seeds), 2), None, self.m.nfe
+
+    class FakeModel:
+        def decode(self, y):
+            return y
+
+    class FakeInc:
+        dim = 2
+
+        def __init__(self, *a, **k):
+            pass
+
+        def features(self, x):
+            return x
+
+    class FakeAcc:
+        def __init__(self, *a):
+            self.n, self.s1, self.s2 = 0, torch.zeros(1), torch.zeros(1)
+
+        def add(self, f):
+            pass
+
+    ref = tmp_path / "ref.pt"
+    torch.save({"inception": {"mu": np.zeros(2), "sigma": np.eye(2)}}, ref)
+    monkeypatch.setattr(sr.cli, "load_from_args", lambda a, d: (FakeModel(), None, None, None, None))
+    monkeypatch.setattr(sr, "Sampler", FakeSampler)
+    monkeypatch.setattr(sr.metrics, "InceptionDetector", FakeInc)
+    monkeypatch.setattr(sr.metrics, "StatsAccumulator", FakeAcc)
+    monkeypatch.setattr(sr.metrics, "mu_sigma", lambda n, s1, s2: (None, None))
+    monkeypatch.setattr(sr.metrics, "frechet_distance", lambda *a: 1.0)
+    argv = ["select_rho.py", "--model", "x", "--solver", "unipc", "--gc", "--nfes", "5", "--sel-seeds", "0-3",
+            "--ref", str(ref), "--param", "variant,gc_rank,gc_s_min", "--values", "1,2;0.1;1,5", "--extend",
+            "--out", str(out)]
+    monkeypatch.setattr(sys, "argv", argv)
+    sr.main()
+    assert seen == [("bh1", 0.1, 1.0), ("bh1", 0.1, 5.0), ("bh2", 0.1, 1.0), ("bh2", 0.1, 5.0)]
+    assert json.loads(out.read_text())["best"]["5"] == [1.0, 0.1, 1.0] and sg.needs_run(str(out), 5)
+
+
 def test_autoguidance_is_edm2_lerp():
     """EDM2: gnet(x).lerp(net(x), g) = D + (g - 1) (D - D_guide)."""
     cli, a = _args("--solver", "dpmpp2m", "--nfe", "5", "--autog", "1.7")

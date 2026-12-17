@@ -75,6 +75,9 @@ bash protocol/02_prepare_sit256.sh     && bash protocol/30_sit256.sh
 #  runs whose selection changed are sampled again; SKIP_GC_OFF=1 skips this)
 # tier 3: CIFAR-10 at 15 and 20 NFE and two more seed sets for the key rows; ablations (10k samples); GMMs (CPU)
 bash protocol/40_extend.sh && bash protocol/50_ablations.sh && bash protocol/60_gmm.sh
+# follow-up (after 20 and 30): GC-R with the time restriction gc_s_min selected jointly with the rank on ImageNet-64,
+# and base UniPC with the variant B(h) = h on SiT-XL/2 (results/gc_smin_selected_<TAG>.txt)
+bash protocol/45_followup.sh
 ```
 
 Settings (environment variables, see `protocol/lib.sh`): `NFES` (main budgets, default `4 5 6 8 10`), `NFES_HIGH`
