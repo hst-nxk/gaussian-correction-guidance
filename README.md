@@ -84,6 +84,9 @@ bash protocol/46_review.sh
 # SADrift (NeurIPS 2026) on SiT-XL/2 through the authors' released sampler (needs setup_third_party.sh), with its
 # strength selected on held-out seeds, plus checks against its release (results/sadrift_selected_<TAG>.txt)
 bash protocol/47_sadrift.sh
+# SADrift strengths 0.95 and 0.99 (47 selected its largest candidate, 0.9, everywhere): extended copies of the 47
+# selections, 50k runs only where the selected strength changes (results/sadrift_ext_selected_<TAG>.txt)
+bash protocol/48_sadrift_ext.sh
 ```
 
 Settings (environment variables, see `protocol/lib.sh`): `NFES` (main budgets, default `4 5 6 8 10`), `NFES_HIGH`
