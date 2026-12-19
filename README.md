@@ -96,7 +96,8 @@ bash protocol/48_sadrift_ext.sh
 # ImageNet-64 (runs/<TAG>/remainder/*.json; scripts/remainder_spectrum.py); about 15 min
 bash protocol/55_remainder.sh
 # design ablations (10k samples): GC-R on the leading vs trailing vs random directions, GC with the surrogate vs the
-# actual history (with scripts/gc_history_order.py: convergence orders on exact mixtures, CPU), and the Gaussian
+# actual history (with scripts/gc_history_order.py and gc_history_scalar.py: convergence orders on exact mixtures
+# and on a closed-form scalar problem, CPU), and the Gaussian
 # reference of GG (mean, isotropic, diagonal, DCT, full); about 2 h
 bash protocol/56_gc_ablations.sh
 ```

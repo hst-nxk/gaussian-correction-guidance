@@ -4,7 +4,7 @@ Gaussian mixtures with exact denoisers (CPU, float64).
 
 For the mixture family of gmm_gc_error.py (two components at +- delta along the top principal direction; delta = 0 is
 a Gaussian), every solver runs on uniform logSNR grids from s_max to s_min (no step to 0) at increasing N, with and
-without GC, and is compared with DPM-Solver++(3M) on 4000 steps.  The observed order is the slope of log(error)
+without GC, and is compared with DPM-Solver++(3M) on --ref-steps steps (16000).  The observed order is the slope of log(error)
 against log(h) between consecutive N, and its least-squares fit over the finest grids.
 
 The actual-history variant evaluates the Gaussian solver at the actual earlier states y_j instead of the exact
@@ -34,7 +34,8 @@ def main():
     p.add_argument("--n", type=int, default=256)
     p.add_argument("--deltas", default="0,0.4,0.8,1.6")
     p.add_argument("--solvers", default="ddim,dpmpp2m,dpmpp3m,deis,ipndm")
-    p.add_argument("--steps", default="5,10,20,40,80,160")
+    p.add_argument("--steps", default="10,20,40,80,160,320,640,1280")
+    p.add_argument("--ref-steps", type=int, default=16000, help="DPM-Solver++(3M) steps of the reference solve")
     p.add_argument("--fit-last", type=int, default=3, help="number of finest grids in the least-squares slope")
     p.add_argument("--s-max", type=float, default=80.0)
     p.add_argument("--s-min", type=float, default=0.002)
@@ -42,7 +43,7 @@ def main():
     a = p.parse_args()
     torch.manual_seed(0)
     steps = [int(v) for v in a.steps.split(",")]
-    sig_ref = schedules.logsnr(4000, a.s_min, a.s_max)[:-1]
+    sig_ref = schedules.logsnr(a.ref_steps, a.s_min, a.s_max)[:-1]
     rows = []
     for delta in [float(v) for v in a.deltas.split(",")]:
         gmm = make_mixture(a.d, delta)

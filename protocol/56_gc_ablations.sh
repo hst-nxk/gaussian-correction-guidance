@@ -7,7 +7,8 @@
 # (B) History of the Gaussian solver: the surrogate history (the method) against the actual earlier states, with GC-R
 #     at the selected R for DPM-Solver++(2M), (3M), DEIS and iPNDM at 5 and 10 NFE, and the integration error of
 #     full GC at 5, 10 and 20 NFE (the surrogate rows exist from 15_traj_cifar10.sh).  scripts/gc_history_order.py
-#     gives the convergence orders on exact mixtures (CPU; run here as well).
+#     and gc_history_scalar.py give the convergence orders on exact
+#     mixtures and on a scalar problem with a closed-form solution (CPU; run here as well).
 # (C) The Gaussian reference of GG alone (no GC): w = 0.1 on t in [0.1, 0.7] with the mean only (mean guidance),
 #     an isotropic, diagonal, DCT or full covariance, on EDM uncond-VP and cond-VP at 5 and 10 NFE.
 #   DRY=1 bash protocol/56_gc_ablations.sh ;  bash protocol/56_gc_ablations.sh     (about 2 h on one RTX 4090)
@@ -55,6 +56,7 @@ for s in dpmpp2m dpmpp3m deis ipndm; do
     done
 done
 raw "python scripts/gc_history_order.py --out results/gc_history_order.json"
+raw "python scripts/gc_history_scalar.py --out results/gc_history_scalar.json"
 
 # (C) the Gaussian reference of GG, without GC
 for M in uvp cvp; do
