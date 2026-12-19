@@ -87,6 +87,9 @@ bash protocol/47_sadrift.sh
 # SADrift strengths 0.95 and 0.99 (47 selected its largest candidate, 0.9, everywhere): extended copies of the 47
 # selections, 50k runs only where the selected strength changes (results/sadrift_ext_selected_<TAG>.txt)
 bash protocol/48_sadrift_ext.sh
+# per-step spectral diagnostic of the non-Gaussian remainder D_theta - D_G along DPM-Solver++(2M) on CIFAR-10 and
+# ImageNet-64 (runs/<TAG>/remainder/*.json; scripts/remainder_spectrum.py); about 15 min
+bash protocol/55_remainder.sh
 ```
 
 Settings (environment variables, see `protocol/lib.sh`): `NFES` (main budgets, default `4 5 6 8 10`), `NFES_HIGH`
