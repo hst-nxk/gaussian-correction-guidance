@@ -39,6 +39,11 @@ for n in $ANFES; do
     job $REF $R/gstart/dpmpp2m_nfe$n    $MODEL $ST --solver dpmpp2m --nfe $n --prior gauss
     job $REF $R/gstart/dpmpp2m+gc_nfe$n $MODEL $ST $B --prior gauss
     job $REF $R/gstart/unipc+gc_nfe$n   $MODEL $ST --solver unipc --nfe $n --gc --prior gauss
+    # the same at the same sample size with the model's prior and without GG: the references of the Gaussian-start
+    # and GG rows (added after the first run; --skip-existing reruns only these)
+    job $REF $R/base/dpmpp2m+gc_nfe$n $MODEL $ST $B
+    job $REF $R/base/unipc_nfe$n      $MODEL $ST --solver unipc --nfe $n
+    job $REF $R/base/unipc+gc_nfe$n   $MODEL $ST --solver unipc --nfe $n --gc
     for w in 0.05 0.1 0.2 0.3 0.5; do
         job $REF $R/gg-w$w/dpmpp2m+gc+gg_nfe$n $MODEL $ST $B --gg $w --gg-interval 0.1,0.7
     done
@@ -60,6 +65,8 @@ for n in $ANFES; do
     done
     hn=$((n - 1 + n % 2))     # odd budget: Heun's grid ends with EDM's Euler step to 0
     job $REF $R/gc-final/heun+gcF_nfe$hn $MODEL $ST --solver heun --nfe $hn --gc --gc-final
+    job $REF $R/gc-final/heun_nfe$hn     $MODEL $ST --solver heun --nfe $hn
+    job $REF $R/gc-final/heun+gc_nfe$hn  $MODEL $ST --solver heun --nfe $hn --gc
 done
 
 # class-conditional model: the class-conditional Gaussian (class means, within-class covariance) vs the unconditional

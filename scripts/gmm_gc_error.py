@@ -67,7 +67,9 @@ def main():
     a = p.parse_args()
     torch.manual_seed(0)
     res = []
-    sig_ref = schedules.logsnr(4000, a.s_min, a.s_max)
+    # every grid ends at s_min and returns the state there, as in the main protocol (no final step to 0, which GC
+    # leaves to the base solver: there iPNDM extrapolates while the other solvers return D(y, s_min))
+    sig_ref = schedules.logsnr(4000, a.s_min, a.s_max)[:-1]
     for delta in [float(v) for v in a.deltas.split(",")]:
         gmm = make_mixture(a.d, delta)
         mu, cov = gmm.moments()
@@ -79,14 +81,16 @@ def main():
         nu0, nu1 = remainder_stats(gmm, G, center, y0, sig_ref)
         for name in a.solvers.split(","):
             for nfe in [int(v) for v in a.nfes.split(",")]:
-                N = solvers.steps_for_nfe(name, nfe)
-                sig = schedules.edm(N, a.s_min, a.s_max)
-                row = {"delta": delta, "solver": name, "nfe": solvers.nfe_of(name, N), "nu0": nu0, "nu1": nu1}
+                # N steps from s_max to s_min; Heun spends two evaluations per step (even budgets: 5 -> 4 NFE)
+                N = nfe // 2 if name == "heun" else solvers.steps_for_nfe(name, nfe)
+                sig = schedules.edm(N + 1, a.s_min, a.s_max)[:-1]
+                used = 2 * N if name == "heun" else solvers.nfe_of(name, N)
+                row = {"delta": delta, "solver": name, "nfe": used, "nu0": nu0, "nu1": nu1}
                 for gc in (False, True):
                     out = solvers.run(name, gmm.denoise, y0, sig, gc=solvers.GC(G, center) if gc else None)
                     row["err_gc" if gc else "err"] = float(((out - ref) ** 2).sum(1).mean().sqrt())
-                T = math.log(a.s_max / sig[-2])
-                h = max(math.log(sig[k] / sig[k + 1]) for k in range(len(sig) - 2))
+                T = math.log(a.s_max / sig[-1])
+                h = max(math.log(sig[k] / sig[k + 1]) for k in range(len(sig) - 1))
                 row["bound_wo_exp"] = 0.5 * h * T * (nu1 + (1 + 1.5 * h) * nu0)
                 res.append(row)
                 print(f"delta {delta:5.2f} {name:9s} NFE {row['nfe']:3d}: err {row['err']:.3e}  GC {row['err_gc']:.3e}  "
