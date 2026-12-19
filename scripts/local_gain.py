@@ -37,16 +37,19 @@ def fine_reference(den, y0, nodes, sub):
     for a, b in zip(nodes[:-1], nodes[1:]):
         fine += [a * (b / a) ** (j / sub) for j in range(sub)]
     fine.append(nodes[-1])
-    calls = []
+    calls = []                                      # (y, D) at the coarse nodes only: every sub-th evaluation
+    count = [0]
 
     def rec(y, s):
         D = den(y, s)
-        calls.append((y, D))
+        if count[0] % sub == 0:
+            calls.append((y, D))
+        count[0] += 1
         return D
 
     yK = solvers.dpmpp3m(rec, y0, fine)
-    ys = [calls[k * sub][0] for k in range(len(nodes) - 1)] + [yK]
-    Ds = [calls[k * sub][1] for k in range(len(nodes) - 1)] + [den(yK, nodes[-1])]
+    ys = [calls[k][0] for k in range(len(nodes) - 1)] + [yK]
+    Ds = [calls[k][1] for k in range(len(nodes) - 1)] + [den(yK, nodes[-1])]
     return ys, Ds
 
 
