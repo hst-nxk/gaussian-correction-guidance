@@ -101,7 +101,7 @@ bash protocol/55_remainder.sh
 # reference of GG (mean, isotropic, diagonal, DCT, full); about 2 h
 bash protocol/56_gc_ablations.sh
 # per-direction gain of GC in the local error, G_b = sum over a bin of d_i (2 e_i - d_i), along a fine reference
-# solve of DPM-Solver++(2M) on CIFAR-10 and ImageNet-64 (runs/<TAG>/local_gain/*.json; scripts/local_gain.py); ~1 h
+# solve of DPM-Solver++(2M) on CIFAR-10 and ImageNet-64 (runs/<TAG>/local_gain/*.json; scripts/local_gain.py); ~2 h
 bash protocol/57_local_gain.sh
 # two further 50k seed sets for the headline rows on SiT-XL/2 (UniPC +- GC-R, AREX-C, CFG with an interval +- GC) and
 # ImageNet-64 at 10 NFE (UniPC, DPM-Solver++(3M), iPNDM +- GC-R, AREX-AB2, CAB); SEED_PARTS=sit for SiT only

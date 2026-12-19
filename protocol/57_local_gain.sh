@@ -7,7 +7,7 @@
 # G_b <= 0 where the network departs from its Gaussian part.
 #   CIFAR-10: EDM uncond-VP, I-CFM, OT-CFM;  ImageNet-64 (EDM2-S);  5 and 10 NFE.
 #   LG_SEEDS (default 500 seeds, disjoint from FID and selection seeds).  The reference uses 128 substeps per step
-#   and a 64-substep check of its own error.  About 1 h on one RTX 4090.
+#   and a 64-substep check of its own error.  About 2 h on one RTX 4090 (ImageNet-64 about 1 h).
 #   DRY=1 bash protocol/57_local_gain.sh ;  bash protocol/57_local_gain.sh
 source "$(dirname "$0")/lib.sh"
 LG_SEEDS=${LG_SEEDS:-2000000-2000499}
