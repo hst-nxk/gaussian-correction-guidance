@@ -53,6 +53,11 @@ def add_method_args(p, nfe_required=True):
     g.add_argument("--gc-s-min", type=float, default=0.0, help="GC only on steps ending at s >= this (ablation)")
     g.add_argument("--gc-rank", type=float, default=0.0,
                    help="GC only on the leading eigen-directions: a count, or a fraction if < 1 (0 = all)")
+    g.add_argument("--gc-dirs", default="top", choices=["top", "bottom", "random"],
+                   help="ablation: the --gc-rank directions that GC corrects (top = the leading ones, the method)")
+    g.add_argument("--gc-dirs-seed", type=int, default=0, help="seed of --gc-dirs random")
+    g.add_argument("--gc-history", default="surrogate", choices=["surrogate", "actual"],
+                   help="ablation: the Gaussian solver's history (surrogate = the method; actual = the actual states)")
     g.add_argument("--nfe", type=int, required=nfe_required, default=None)
     g.add_argument("--grid", default="", help="schedules.make spec, e.g. edm, logsnr, uniform_t, quad, cab_edm, "
                                               "'hurault:c=0.006,beta=7', list:<json>; default: the model's grid")
@@ -161,7 +166,7 @@ def method_from_args(a):
     # gc_rank < 0 is the "no GC" candidate of the held-out rank selection (GC-R with R = 0)
     gc_off = bool(a.gc_rank) and a.gc_rank < 0
     return Method(solver=a.solver, gc=a.gc and not gc_off, gc_final=a.gc_final, gc_s_min=a.gc_s_min,
-                  gc_rank=0.0 if gc_off else a.gc_rank, nfe=a.nfe, grid=GRID_CHOICES[int(getattr(a, "grid_choice", 0) or 0)] or a.grid, order=a.order, variant=a.variant, gamma=a.gamma,
+                  gc_rank=0.0 if gc_off else a.gc_rank, gc_dirs=a.gc_dirs, gc_dirs_seed=a.gc_dirs_seed, gc_history=a.gc_history, nfe=a.nfe, grid=GRID_CHOICES[int(getattr(a, "grid_choice", 0) or 0)] or a.grid, order=a.order, variant=a.variant, gamma=a.gamma,
                   eta=a.eta, prior=a.prior, teleport=a.teleport, center=a.center, arex_scheme=a.arex_scheme,
                   arex_rho=rho, arex_center=a.arex_center, addim_xvar=a.addim_xvar, cas_block=a.cas_block,
                   cas_first_var=a.cas_first_var, cas_jvp=a.cas_jvp, final_mean=bool(a.final_mean), grid_end=a.grid_end, deis_time=a.deis_time,

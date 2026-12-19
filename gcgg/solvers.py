@@ -52,7 +52,8 @@ class GC:
     D(y_K, s_K) as the base solver does; final=True also corrects it (then every iterate, including the output, lies on
     the exact Gaussian flow when D = D_G)."""
 
-    def __init__(self, gauss, center, final=False, s_min=0.0, rank=0.0):
+    def __init__(self, gauss, center, final=False, s_min=0.0, rank=0.0, dirs="top", dirs_seed=0,
+                 history="surrogate"):
         self.G = gauss
         self.c = center
         self.final = final
@@ -62,12 +63,38 @@ class GC:
         # simply follow the base solver.
         m = gauss.lam.numel()
         self.k = m if not rank else min(m, int(round(rank * m)) if rank < 1 else int(rank))
+        # ablation of the choice of directions (the method uses dirs='top', the leading ones): the k trailing ones,
+        # or k directions drawn at random (dirs_seed).  Needs eigenvalues in decreasing order (--gauss full).
+        if dirs not in ("top", "bottom", "random"):
+            raise ValueError(f"dirs must be top, bottom or random, not {dirs}")
+        self.keep = None
+        if dirs != "top" and self.k < m:
+            if getattr(gauss, "kind", "") != "full":
+                raise ValueError("bottom / random directions need the full Gaussian model (sorted eigenvalues)")
+            if dirs == "bottom":
+                idx = torch.arange(m - self.k, m)
+            else:
+                idx = torch.randperm(m, generator=torch.Generator().manual_seed(int(dirs_seed)))[:self.k]
+            self.keep = torch.zeros(m, dtype=torch.bool)
+            self.keep[idx] = True
+            self.keep = self.keep.to(gauss.lam.device)
+        # ablation of the history (the method uses 'surrogate': every earlier quantity taken on the exact Gaussian
+        # flow through the anchor y_k).  'actual': the Gaussian solver is applied to the actual earlier states,
+        # i.e. D_G and eps_G evaluated at the states y_j at which the network was evaluated.  Only for solvers that
+        # evaluate the network at their anchors (DDIM, DPM-Solver++, DEIS, iPNDM); a stage without a recorded state
+        # raises an error.
+        if history not in ("surrogate", "actual"):
+            raise ValueError(f"history must be surrogate or actual, not {history}")
+        self.history = history
+        self.zh = {}
         self.s_a = None
         self.z_a = None
 
     def anchor(self, y, s):
         self.s_a = float(s)
         self.z_a = self.G.fwd(y - self.c.to(y.dtype))
+        if self.history == "actual":
+            self.zh[self.s_a] = self.z_a
 
     def mult(self, kind, sigma):
         G = self.G
@@ -80,21 +107,48 @@ class GC:
             return (1.0 - G.g(sigma)) * phi / sigma
         raise ValueError(kind)
 
+    @staticmethod
+    def local_mult(G, kind, sigma):
+        """Multiplier of the Gaussian quantity of `kind` at a state z taken at noise level sigma (no flow)."""
+        if kind == "y":
+            return torch.ones_like(G.lam)
+        if kind == "D":
+            return G.g(sigma)
+        if kind == "eps":
+            return (1.0 - G.g(sigma)) / sigma
+        raise ValueError(kind)
+
+    def _restrict(self, f):
+        """Zero the uncorrected directions of a multiplier (m,) or of coordinates (B, m)."""
+        if self.keep is not None:
+            return f * self.keep.to(f.dtype)
+        if self.k < f.shape[-1]:
+            f = f.clone()
+            f[..., self.k:] = 0
+        return f
+
     def correct(self, value, terms, s_out):
         if s_out == 0.0 and not self.final:
             return value
         if 0.0 < s_out < self.s_min:
             return value
-        M = torch.zeros_like(self.G.lam)
         wsum = 0.0
         for c, kind, sigma in terms:
-            M = M + c * self.mult(kind, sigma)
             wsum += c if kind in ("y", "D") else 0.0
-        f = (self.G.phi(self.s_a, s_out) - M).to(self.z_a.dtype)
-        if self.k < f.numel():
-            f = f.clone()
-            f[self.k:] = 0
-        out = value + self.G.inv(self.z_a * f)
+        if self.history == "surrogate":
+            M = torch.zeros_like(self.G.lam)
+            for c, kind, sigma in terms:
+                M = M + c * self.mult(kind, sigma)
+            f = (self.G.phi(self.s_a, s_out) - M).to(self.z_a.dtype)
+            out = value + self.G.inv(self.z_a * self._restrict(f))
+        else:
+            zt = self.z_a * self.G.phi(self.s_a, s_out).to(self.z_a.dtype)
+            for c, kind, sigma in terms:
+                z = self.zh.get(float(sigma))
+                if z is None:
+                    raise ValueError(f"GC with the actual history: no recorded state at sigma = {sigma}")
+                zt = zt - c * z * self.local_mult(self.G, kind, sigma).to(z.dtype)
+            out = value + self.G.inv(self._restrict(zt))
         if abs(wsum - 1.0) > 1e-9:                 # never for consistent solvers; kept for generality
             out = out + (1.0 - wsum) * self.c.to(value.dtype)
         return out

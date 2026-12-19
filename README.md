@@ -95,6 +95,10 @@ bash protocol/48_sadrift_ext.sh
 # per-step spectral diagnostic of the non-Gaussian remainder D_theta - D_G along DPM-Solver++(2M) on CIFAR-10 and
 # ImageNet-64 (runs/<TAG>/remainder/*.json; scripts/remainder_spectrum.py); about 15 min
 bash protocol/55_remainder.sh
+# design ablations (10k samples): GC-R on the leading vs trailing vs random directions, GC with the surrogate vs the
+# actual history (with scripts/gc_history_order.py: convergence orders on exact mixtures, CPU), and the Gaussian
+# reference of GG (mean, isotropic, diagonal, DCT, full); about 2 h
+bash protocol/56_gc_ablations.sh
 ```
 
 Settings (environment variables, see `protocol/lib.sh`): `NFES` (main budgets, default `4 5 6 8 10`), `NFES_HIGH`
