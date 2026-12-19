@@ -1,24 +1,29 @@
 # gcgg: Gaussian correction and Gaussian guidance for few-step diffusion and flow sampling
 
-Code for the full-scale study of the paper (Appendix H, "Protocol for Full-Scale Evaluation").
+Code for the experiments of the paper (appendix "Experimental Protocol").
 
 **Gaussian correction (GC)** splits the denoiser into the Wiener denoiser of a Gaussian fitted to the data and a
 remainder, `D = D_G + N`. It propagates the Gaussian part with its exact flow and integrates only the remainder
-with the base solver's weights (Algorithm 1). **Gaussian guidance (GG)** guides against `D_G`:
-`D + w (D - D_G)` on an interval of noise levels. Both work with any pretrained diffusion or flow model and any
-linear multistep or Runge-Kutta solver, and need no training.
+with the base solver's weights (Algorithm 1). **GC-R** applies the correction only on the R leading principal
+directions (`--gc-rank`); R/d is selected from {0, 0.01, 0.03, 0.1, 0.3, 1} by FID on held-out seeds, where R = 0
+is the base solver. **Gaussian guidance (GG)** guides against `D_G`: `D + w (D - D_G)` on an interval of noise
+levels. Both work with any pretrained diffusion or flow model and any linear multistep or Runge-Kutta solver, and
+need no training: the Gaussian is one pass over the training images and one eigendecomposition.
 
 ```
 gcgg/            the package
   gaussian.py    Gaussian models: full, low-rank (+ isotropic tail), diagonal, isotropic, DCT x colour (stationary)
   solvers.py     DDIM, DPM-Solver++(2M/3M), UniPC, DEIS, iPNDM, Heun, CAB, aDDIM, GE, DDIM-eta, CAS; GC for all
   arex.py        AREX (Lin et al., 2026), ported from the official code (residual profile, AREX-C)
+  sadrift.py     SADrift (Li et al., NeurIPS 2026) on SiT-XL/2 through the authors' released sampler
   guidance.py    GG, mean guidance, CFG (with interval), autoguidance, PAG
   models/        EDM, EDM2, SiT-XL/2, TorchCFM, DDPM (diffusers); one denoiser interface D(y, s)
   metrics.py     FID / IS (Inception TorchScript), FD_DINOv2, precision / recall
   sampling.py    one method configuration -> samples; runner.py: rank files with feature statistics
-scripts/         sample, evaluate, fit_gaussian, make_ref_stats, measure_profile, select_rho, calibrate_addim,
-                 optimize_schedule, run_dpmv3, gmm_gc_error, collect_results, run_queue
+scripts/         sample, evaluate, fit_gaussian, make_ref_stats, measure_profile, select_rho (held-out selection),
+                 calibrate_addim, optimize_schedule, run_dpmv3, self_sample, traj_error (integration error),
+                 remainder_spectrum (per-step remainder diagnostic), gmm_gc_error / gmm_gc_smin (exact mixtures),
+                 collect_results, collect_traj, compare_published, run_queue
 protocol/        the study as job lists (see below)
 tests/           CPU tests (exactness of GC, convergence orders, equivalence with official implementations)
 ```
