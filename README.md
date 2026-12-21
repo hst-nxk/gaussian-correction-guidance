@@ -106,6 +106,11 @@ bash protocol/57_local_gain.sh
 # two further 50k seed sets for the headline rows on SiT-XL/2 (UniPC +- GC-R, AREX-C, CFG with an interval +- GC) and
 # ImageNet-64 at 10 NFE (UniPC, DPM-Solver++(3M), iPNDM +- GC-R, AREX-AB2, CAB); SEED_PARTS=sit for SiT only
 bash protocol/58_seeds_large.sh
+# end-to-end latency and peak memory at batch sizes 1, 16 and 250 on ImageNet-64 and SiT-XL/2 (scripts/latency.py)
+bash protocol/59_latency.sh
+# guidance weight sweeps on 10k seeds: GG (alone and with GC-R / GC) at 10 NFE against PAG and autoguidance on
+# ImageNet-64 and CFG with and without an interval on SiT at 5 NFE, i.e. at equal network evaluations; about 4-5 h
+bash protocol/61_guidance_curves.sh
 ```
 
 Settings (environment variables, see `protocol/lib.sh`): `NFES` (main budgets, default `4 5 6 8 10`), `NFES_HIGH`
