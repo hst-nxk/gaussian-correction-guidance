@@ -76,7 +76,7 @@ def test_without_gc_not_exact(name, opts):
 
 
 def test_ddim_factor_closed_form():
-    """The DDIM factor per eigendirection is prod_k (lam + s_k s_{k+1}) / (lam + s_k^2) (Prop. 3.3)."""
+    """The DDIM factor per eigendirection is prod_k (lam + s_k s_{k+1}) / (lam + s_k^2) (Prop. 4.1)."""
     lam = torch.tensor([1e-3, 0.1, 1.0, 10.0])
     G = gaussian.Diag(torch.zeros(4), lam, (4,), basis_dtype=torch.float64)
     sig = schedules.edm(6, 0.002, 80.0)

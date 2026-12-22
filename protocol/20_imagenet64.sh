@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ImageNet-64 study with EDM2-S (Appendix H), GC with the class-conditional full-covariance Gaussian (d = 12288).
+# ImageNet-64 study with EDM2-S (appendix "Experimental Protocol"), GC with the class-conditional full-covariance Gaussian (d = 12288).
 #   Unguided EDM2-S (FID preset, EMA 0.075): LARGE_SOLVERS (default DPM-Solver++(2M) and (3M), UniPC, DEIS, iPNDM)
 #   alone, with full GC and with GC-R (rank selected on held-out seeds), and the baselines (AREX-AB2 / AB3, CAB,
 #   aDDIM, CAS, teleportation, Gaussian-optimised steps).

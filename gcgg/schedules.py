@@ -12,7 +12,7 @@ Flow-matching time is t = 1 / (1 + s).
   edm        Karras et al. (2022): s_i = (s_max^(1/rho) + i/(N-1) (s_min^(1/rho) - s_max^(1/rho)))^rho, i < N
   logsnr     uniform in log s between s_max and s_min (N levels)
   uniform_t  uniform in flow-matching time on [t_min, 1] (AREX, TorchCFM, SiT): t_i = t_min + i (1 - t_min) / N
-  quad       quadratic DDPM time steps of DDIM (paper, Sec. 6), for discrete-time eps models: needs abar
+  quad       quadratic DDPM time steps of DDIM (pilot study), for discrete-time eps models: needs abar
   cab_edm    the grid of the official CAB code: an (N+1)-level EDM grid whose smallest level is dropped
   hurault    the two-parameter family of Hurault et al. (2026, Eq. 11): s(t)^2 = c [1 + t/T ((1 + s_max^2/c)^(1/2b)
              - 1)]^(2b) - c, sampled at t/T = 1, (N-1)/N, ..., 1/N

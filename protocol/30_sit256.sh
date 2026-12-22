@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# SiT-XL/2 on latent ImageNet-256 (Appendix H), GC with the class-conditional latent Gaussian (d = 4096).
+# SiT-XL/2 on latent ImageNet-256 (appendix "Experimental Protocol"), GC with the class-conditional latent Gaussian (d = 4096).
 #   Without guidance: SIT_SOLVERS (default LARGE_SOLVERS) alone, with full GC and with GC-R (held-out rank), AREX, CAB, aDDIM, CAS, teleportation, optimised steps.
 #   CFG 1.5 (the usual FID setting): the solvers with and without GC (GC center mu_c + w (mu_c - mu)), AREX-C.
-#   Self-sample moments of the CFG 1.5 model (protocol/02): AREX-C as in the revised AREX paper, and DPM-Solver++(2M)
+#   Self-sample moments of the CFG 1.5 model (protocol/02): AREX-C as in App. B of AREX, and DPM-Solver++(2M)
 #   + GC with the same Gaussian (class means of the guided samples as centers), so both use the same moments.
 #   Guidance at equal NFE: GG (w = 0.1 on t in [0.1, 0.7]) alone / with GC / with AREX, mean guidance, CFG with an
 #   interval, PAG; GG on top of CFG.

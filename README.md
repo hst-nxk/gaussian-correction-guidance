@@ -25,6 +25,7 @@ scripts/         sample, evaluate, fit_gaussian, make_ref_stats, measure_profile
                  remainder_spectrum (per-step remainder diagnostic), gmm_gc_error / gmm_gc_smin (exact mixtures),
                  collect_results, collect_traj, compare_published, run_queue
 protocol/        the study as job lists (see below)
+pilot/           self-contained scripts of the DDPM pilot, the MNIST study and the toy problems (own README)
 tests/           CPU tests (exactness of GC, convergence orders, equivalence with official implementations)
 ```
 
@@ -73,7 +74,7 @@ bash protocol/06_reproduce_icfm.sh       # I-CFM: AREX Tab. 1 (AREX, CAB, Euler,
 # tier 1: CIFAR-10 main tables (one 50k seed set, NFE 4-10)
 bash protocol/00_prepare_cifar10.sh && bash protocol/10_cifar10.sh && bash protocol/15_traj_cifar10.sh
 # (15: integration error against DPM-Solver++(3M) at 500 NFE, 2000 seeds, every solver with and without GC)
-# tier 2: ImageNet-64 and SiT-XL/2 (DPM-Solver++(2M), UniPC, Heun with and without GC, the baselines, guidance)
+# tier 2: ImageNet-64 and SiT-XL/2 (five solvers alone, with GC and with GC-R, the baselines, guidance)
 bash protocol/01_prepare_imagenet64.sh && bash protocol/20_imagenet64.sh
 bash protocol/02_prepare_sit256.sh     && bash protocol/30_sit256.sh
 # (02 first runs 03_gc_rank_off.sh: GC-R selections made before the no-GC candidate R = 0 existed gain it, and the
@@ -124,21 +125,23 @@ Job counts of the full study (`DRY=1`): CIFAR-10 340 (tier 1) + 184 (tier 3), Im
 84. In samples times NFE, tier 1 on CIFAR-10 is about 112k thousand; at the rate of the QUICK run on one RTX 4090
 (about 1.6 s per thousand samples and NFE, sampling and metrics) it takes about 2 days, its preparation about one.
 
-### What the protocol runs (Appendix H)
+### What the protocol runs (appendix "Experimental Protocol")
 
 | | models | Gaussian model of GC |
 |---|---|---|
-| CIFAR-10 | EDM uncond-VP and cond-VP, TorchCFM OT-CFM | full covariance (d = 3072) |
+| CIFAR-10 | EDM uncond-VP and cond-VP, TorchCFM I-CFM and OT-CFM | full covariance (d = 3072) |
 | ImageNet-64 | EDM2-S (FID preset), EDM2-S + XS autoguidance (FID preset) | class means, within-class full covariance (d = 12288) |
 | ImageNet-256 | SiT-XL/2 on SD-VAE latents, without guidance and with CFG 1.5 | class means, within-class full covariance (d = 4096) |
 
-* **Solvers** with and without GC: DDIM, DPM-Solver++(2M), (3M), UniPC (order 3, bh1 or bh2 selected on held-out
-  seeds), DEIS-tAB3, iPNDM (order 4), Heun, at 4, 5, 6, 8, 10 NFE on CIFAR-10 (15 and 20 NFE for the main solvers),
-  DPM-Solver++(2M), UniPC and Heun on ImageNet-64 and SiT, on the time steps of their authors' EDM experiments
-  (see "Time steps" below; uniform in t from 1e-3 for flow models).
+* **Solvers**, alone, with full GC and with GC-R: DDIM, DPM-Solver++(2M), (3M), UniPC (order 3, bh1 or bh2 selected on
+  held-out seeds), DEIS-tAB3 and iPNDM (order 4) at 4, 5, 6, 8, 10 NFE on CIFAR-10 (15 and 20 NFE for the main
+  solvers), Heun without GC-R, and DPM-Solver++(2M), (3M), UniPC, DEIS-tAB3 and iPNDM at 5 and 10 NFE on ImageNet-64
+  and SiT, on the time steps of their authors' EDM experiments (see "Time steps" below; uniform in t from 1e-3 for
+  flow models).
 * **Baselines**: AREX-AB2/AB3 with the residual profile and rho selected on held-out seeds (AREX-C with CFG), CAB,
   DPM-Solver-v3 (official code and statistics, EDM uncond-VP), aDDIM (calibrated x_var), covariance-aware sampling
-  (CAS), analytical teleportation (level selected on held-out seeds), Gaussian-optimised time steps.
+  (CAS), analytical teleportation (level selected on held-out seeds), Gaussian-optimised time steps, and SADrift on SiT
+  (released sampler, strength selected on held-out seeds).
 * **Guidance at equal NFE**: GG (`w = 0.1` on `t in [0.1, 0.7]`, fixed) alone, with GC and with AREX; mean
   guidance, PAG, CFG with an interval (weight and interval) and autoguidance (EDM2 preset, and its scale selected).
   The weights of the baselines are selected on held-out seeds, separately without and with GC, so that each

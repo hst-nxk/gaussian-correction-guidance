@@ -2,8 +2,8 @@
 # Integration error on CIFAR-10 (tier 1, after protocol/00_prepare_cifar10.sh): end point of each sampler against
 # DPM-Solver++(3M) at 500 NFE on the same probability-flow ODE, from the same noise (scripts/traj_error.py).
 # FID mixes integration error with network bias (a few-step sampler can beat the converged ODE in FID); this table
-# measures whether GC reduces the error of the solver itself, at every budget including 15 and 20 NFE, where AREX
-# no longer helps (AREX rebuttal) while the GC correction shrinks with the step (Proposition 3 (v)).
+# measures whether GC reduces the error of the solver itself, at every budget including 15 and 20 NFE; the GC
+# correction shrinks with the step (Prop. 4.2(v)).
 #   EDM uncond-VP and TorchCFM OT-CFM; DDIM, DPM-Solver++(2M), (3M), UniPC, DEIS, iPNDM with and without GC; AREX-AB2
 #   with and without its residual profile.  Heun (odd budgets end at s = 0) and CAB (grid to 0) are left out so that
 #   all end points sit at the reference's last noise level.

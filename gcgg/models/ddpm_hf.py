@@ -1,5 +1,5 @@
 """google/ddpm-cifar10-32 (Ho et al., 2020) through diffusers: discrete-time noise prediction with the linear beta
-schedule 1e-4 ... 0.02 over 1000 steps.  This is the model of the paper's CIFAR-10 pilot (Sec. 6).
+schedule 1e-4 ... 0.02 over 1000 steps.  This is the model of the paper's pilot study (appendix).
 
 D(y, s) = y - s eps(sqrt(abar) y, tau) with abar = 1 / (1 + s^2).  On the table's noise levels tau is the integer
 time step; elsewhere (AREX nodes, teleportation) tau is interpolated linearly in log s and passed as a float."""

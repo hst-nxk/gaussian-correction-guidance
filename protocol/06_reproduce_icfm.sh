@@ -4,7 +4,7 @@
 #   on [1e-3, 1], 50k samples, pytorch-fid against the training set, rho selected per NFE on 10k held-out samples:
 #     AREX-AB2 12.20 / 5.39 / 3.50, AREX-AB3 12.35 / 5.58 / 3.60, CAB 23.77 / 8.91 / 5.85,
 #     Euler 51.88 / 17.46 / 9.15, DPM-Solver++ 43.18 / 11.48 / 6.74, UniPC 36.53 / 10.49 / 7.14   at NFE 4 / 8 / 16;
-#     AREX-AB2 without the residual profile 23.67 at NFE 4 (revised paper, Table 14, quoted in the ICLR rebuttal)
+#     AREX-AB2 without the residual profile 23.67 at NFE 4 (Table 14)
 #   (their DPM-Solver++ and UniPC are the diffusers schedulers with the order selected on held-out seeds; ours report
 #   the better of orders 2 and 3, UniPC bh2 as in diffusers).  Our FID uses EDM's Inception statistics of the same
 #   training set; the two implementations differ by a few hundredths at this sample size.
@@ -45,7 +45,7 @@ for n in 4 8 16; do
         --arex-rho-from ${P}_rho_ab2.json
     job $REF $R/arex-ab3_nfe$n      $MODEL $ST --solver arex --arex-scheme ab3 --nfe $n --profile $P.pt \
         --arex-rho-from ${P}_rho_ab3.json
-    # without the residual profile (AREX rebuttal, Table 14: 23.67 at 4 NFE)
+    # without the residual profile (AREX, Table 14: 23.67 at 4 NFE)
     job $REF $R/arex-ab2-nophi_nfe$n $MODEL $ST --solver arex --arex-scheme ab2 --nfe $n --profile $P.pt \
         --arex-no-phi --arex-rho-from ${P}_rho_ab2_nophi.json
 done

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# CIFAR-10 main study (Appendix H).  EDM uncond-VP and TorchCFM OT-CFM: seven solvers with and without GC, AREX,
+# CIFAR-10 main study (appendix "Experimental Protocol").  EDM uncond-VP and TorchCFM OT-CFM: seven solvers with and without GC, AREX,
 # CAB, aDDIM, covariance-aware sampling, teleportation, Gaussian-optimised time steps, DPM-Solver-v3 (EDM only),
 # GG alone / with GC / with AREX, and mean guidance.  EDM cond-VP: guidance with the class-conditional Gaussian.
 # GC is reported in full (+gc) and with its held-out rank (+gc-rsel, GC on the leading eigen-directions).

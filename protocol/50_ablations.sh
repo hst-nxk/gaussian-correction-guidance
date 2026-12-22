@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Ablations of Appendix H on CIFAR-10 (EDM uncond-VP; class-conditional Gaussian on cond-VP) and, with IN64_ABL=1,
+# Ablations (appendix "Ablations") on CIFAR-10 (EDM uncond-VP; class-conditional Gaussian on cond-VP) and, with IN64_ABL=1,
 # the covariance model on ImageNet-64.  ANFES="5 10" (default) sets the NFE budgets.
 #   covariance model of GC (isotropic, diagonal, DCT, low-rank k in {64, 256, 1024}, full), number of fitting
 #   images, Gaussian start, GG weight and interval, GC with stochastic DDIM, the end of the grid (EDM's final
