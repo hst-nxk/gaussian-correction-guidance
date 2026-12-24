@@ -112,6 +112,10 @@ bash protocol/59_latency.sh
 # guidance weight sweeps on 10k seeds: GG (alone and with GC-R / GC) at 10 NFE against PAG and autoguidance on
 # ImageNet-64 and CFG with and without an interval on SiT at 5 NFE, i.e. at equal network evaluations; about 4-5 h
 bash protocol/61_guidance_curves.sh
+# AREX-AB3 where the scripts above run only AREX-AB2: class-conditional CIFAR-10 and SiT-XL/2 with and without CFG, same
+# protocol, rho selected for AB3 (results/arex_ab3_selected_<TAG>.txt); also SiT at 4 and 8 NFE against the FIDs
+# published for AREX-C-AB3; about 16 h
+bash protocol/62_arex_ab3.sh
 ```
 
 Settings (environment variables, see `protocol/lib.sh`): `NFES` (main budgets, default `4 5 6 8 10`), `NFES_HIGH`
