@@ -116,6 +116,9 @@ bash protocol/61_guidance_curves.sh
 # protocol, rho selected for AB3 (results/arex_ab3_selected_<TAG>.txt); also SiT at 4 and 8 NFE against the FIDs
 # published for AREX-C-AB3; about 16 h
 bash protocol/62_arex_ab3.sh
+# UniPC alone and with GC-R on SiT-XL/2 with CFG 1.5 at 4 and 8 NFE, the budgets of the SiT table of the AREX paper, to
+# stand beside its published FIDs (AREX-C, DPM-Solver-v3, CAB, STORK-4, A-FloPS); after 62; about 3.5 h
+bash protocol/63_sit_nfe48.sh
 ```
 
 Settings (environment variables, see `protocol/lib.sh`): `NFES` (main budgets, default `4 5 6 8 10`), `NFES_HIGH`
