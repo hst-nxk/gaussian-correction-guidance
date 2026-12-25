@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Controls asked for by a pre-submission review (CIFAR-10 only, a few hours on one RTX 4090):
+# Control experiments (CIFAR-10 only, a few hours on one RTX 4090):
 # (1) FID of the converged learned ODE (DPM-Solver++(3M) at 100 NFE) for every CIFAR-10 model, to separate the
 #     error of the network from that of the solver.
 # (2) Stability of the GC-R selection: the rank selection is repeated on a second, disjoint draw of 2.5k held-out

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sampling latency and peak memory at small and large batches (reviewer question: is "no extra NFE" also negligible
+# Sampling latency and peak memory at small and large batches (is "no extra NFE" also negligible
 # latency?), on ImageNet-64 (d = 12288, the largest eigenbasis) and SiT-XL/2 with CFG 1.5 (d = 4096), at 10 NFE.
 # Base solver, full GC and GC-R (same selections as the main runs), and the baselines AREX, CAB and SADrift.
 # scripts/latency.py times each configuration with CUDA synchronisation: end-to-end latency (sampling + decoding)

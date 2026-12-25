@@ -1,6 +1,7 @@
 # gcgg: Gaussian correction and Gaussian guidance for few-step diffusion and flow sampling
 
-Code for the experiments of the paper (appendix "Experimental Protocol").
+This project develops two training-free methods for few-step sampling with pretrained diffusion and flow models. The
+repository holds the methods, the baselines and the scripts of all experiments.
 
 **Gaussian correction (GC)** splits the denoiser into the Wiener denoiser of a Gaussian fitted to the data and a
 remainder, `D = D_G + N`. It propagates the Gaussian part with its exact flow and integrates only the remainder
@@ -84,7 +85,7 @@ bash protocol/40_extend.sh && bash protocol/50_ablations.sh && bash protocol/60_
 # follow-up (after 20 and 30): GC-R with the time restriction gc_s_min selected jointly with the rank on ImageNet-64,
 # and base UniPC with the variant B(h) = h on SiT-XL/2 (results/gc_smin_selected_<TAG>.txt)
 bash protocol/45_followup.sh
-# review controls on CIFAR-10: converged-ODE FID, a second held-out draw for the GC-R selection, UniPC with a
+# control experiments on CIFAR-10: converged-ODE FID, a second held-out draw for the GC-R selection, UniPC with a
 # fixed variant (results/gc_rank_draw2_<TAG>.txt, results/cifar10_review_<TAG>.csv, results/cifar10_unipcfix_<TAG>.csv)
 bash protocol/46_review.sh
 # SADrift (NeurIPS 2026) on SiT-XL/2 through the authors' released sampler (needs setup_third_party.sh), with its
@@ -132,7 +133,7 @@ Job counts of the full study (`DRY=1`): CIFAR-10 340 (tier 1) + 184 (tier 3), Im
 84. In samples times NFE, tier 1 on CIFAR-10 is about 112k thousand; at the rate of the QUICK run on one RTX 4090
 (about 1.6 s per thousand samples and NFE, sampling and metrics) it takes about 2 days, its preparation about one.
 
-### What the protocol runs (appendix "Experimental Protocol")
+### What the protocol runs
 
 | | models | Gaussian model of GC |
 |---|---|---|

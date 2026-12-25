@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Guidance weight sweeps (reviewer question: GG against practical guidance at equal network calls and comparable
+# Guidance weight sweeps (GG against practical guidance at equal network calls and comparable
 # precision-recall operating points).  FID, FD_DINOv2, precision and recall on the first CURVE_NSAMP evaluation seeds
 # (default 10k, shared by all runs), DPM-Solver++(2M), no held-out selection: every weight is a point of a curve.
 #   ImageNet-64 (EDM2-S): GG at 10 NFE (10 network calls), alone and with GC-R; PAG and autoguidance at 5 NFE

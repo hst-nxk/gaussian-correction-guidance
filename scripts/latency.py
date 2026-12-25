@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""End-to-end sampling latency and peak memory at several batch sizes (reviewer question: cost at small batches).
+"""End-to-end sampling latency and peak memory at several batch sizes, small ones included.
 
 For each batch size, after warm-up, every repeat draws a fresh batch of seeds and is timed twice with CUDA
 synchronisation at both ends:

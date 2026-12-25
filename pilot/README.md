@@ -1,6 +1,6 @@
 # Small studies: pilot on a pretrained DDPM, Gaussian guidance on MNIST, and the toy problems
 
-Scripts of the three appendices outside the main study: the toy problems with exact denoisers (`toy_gc.py`), the pilot
+Scripts of three smaller studies outside the main one: the toy problems with exact denoisers (`toy_gc.py`), the pilot
 on the public CIFAR-10 DDPM of Ho et al. (2020) (`cifar_*.py`) and Gaussian guidance on MNIST (`mnist_*.py`). They do
 not use the `gcgg` package. Paths are relative to this folder: inputs are in `../data/`, outputs go to `runs/` and
 `figs/` (neither is committed).
@@ -34,7 +34,7 @@ the thermal guard (`thermal.py`) does not run without a temperature reading. The
 | `mnist_gg.py` | guided samples, FD-LeNet and pixel std: `--bad gauss, gauss_dct, mean, net`, `--sched "lo:hi:w;..."`; resumable | `runs/mnist/gg_*.json`, samples |
 | `mnist_pr.py` | improved precision and recall (k = 3) in LeNet features (CPU) | adds to the json |
 | `mnist_beta.py` | held-out signal fraction beta(t), and the non-Gaussian energy on the sampler's own states | `runs/mnist/beta.json`, `energy.json` |
-| `make_figs_mnist.py` | figures of the MNIST appendix | `figs/` |
+| `make_figs_mnist.py` | figures of the MNIST study | `figs/` |
 
 ## Commands: toy problems and DDPM pilot
 
