@@ -120,6 +120,10 @@ bash protocol/62_arex_ab3.sh
 # UniPC alone and with GC-R on SiT-XL/2 with CFG 1.5 at 4 and 8 NFE, the budgets of the SiT table of the AREX paper, to
 # stand beside its published FIDs (AREX-C, DPM-Solver-v3, CAB, STORK-4, A-FloPS); after 62; about 3.5 h
 bash protocol/63_sit_nfe48.sh
+# settings kept at one value above, on the held-out seeds and then with 50k samples where the choice changes: DEIS with
+# four nodes (tAB3) on EDM uncond-VP, the time steps of AREX and of the multistep solvers (alone and with GC-R) on the
+# EDM models, and order 2 or 3 of CAB (results/baseline_settings_<TAG>.txt)
+bash protocol/64_baseline_settings.sh
 ```
 
 Settings (environment variables, see `protocol/lib.sh`): `NFES` (main budgets, default `4 5 6 8 10`), `NFES_HIGH`
@@ -142,8 +146,8 @@ Job counts of the full study (`DRY=1`): CIFAR-10 340 (tier 1) + 184 (tier 3), Im
 | ImageNet-256 | SiT-XL/2 on SD-VAE latents, without guidance and with CFG 1.5 | class means, within-class full covariance (d = 4096) |
 
 * **Solvers**, alone, with full GC and with GC-R: DDIM, DPM-Solver++(2M), (3M), UniPC (order 3, bh1 or bh2 selected on
-  held-out seeds), DEIS-tAB3 and iPNDM (order 4) at 4, 5, 6, 8, 10 NFE on CIFAR-10 (15 and 20 NFE for the main
-  solvers), Heun without GC-R, and DPM-Solver++(2M), (3M), UniPC, DEIS-tAB3 and iPNDM at 5 and 10 NFE on ImageNet-64
+  held-out seeds), DEIS (tAB2) and iPNDM (order 4) at 4, 5, 6, 8, 10 NFE on CIFAR-10 (15 and 20 NFE for the main
+  solvers), Heun without GC-R, and DPM-Solver++(2M), (3M), UniPC, DEIS and iPNDM at 5 and 10 NFE on ImageNet-64
   and SiT, on the time steps of their authors' EDM experiments (see "Time steps" below; uniform in t from 1e-3 for
   flow models).
 * **Baselines**: AREX-AB2/AB3 with the residual profile and rho selected on held-out seeds (AREX-C with CFG), CAB,
@@ -187,7 +191,9 @@ python scripts/collect_results.py runs/full/cifar10 --csv results/cifar10.csv
   behind its published EDM numbers: N intervals from 80 to 0.002 and the output is `y(0.002)`, with no extra
   denoising step (`end = smin`; the official DPM-Solver, UniPC and DPM-Solver-v3 samplers, and diff-sampler, with
   `denoise_to_zero=False`). DPM-Solver++ and UniPC use uniform logSNR steps, DEIS quadratic steps in VP time
-  (diff-sampler's `time_uniform`, rho = 2), the other solvers EDM's rho = 7.
+  (diff-sampler's `time_uniform`, rho = 2), the other solvers EDM's rho = 7. AREX has no published EDM setting and
+  also runs on rho = 7. `protocol/64_baseline_settings.sh` selects the time steps on held-out seeds, for AREX and for
+  the multistep solvers alone and with GC-R.
   Heun follows the Heun baseline of the DPM-Solver-v3 code: an even budget 2N is N Heun steps to 0.002, an odd
   budget 2N + 1 adds EDM's Euler step to 0. CAB keeps its official grid. Flow-matching models use uniform t from
   1e-3 to 1 (the step to t = 1 is part of the solver). lower_order_final as in those codes: first order at the last
@@ -205,7 +211,8 @@ python scripts/collect_results.py runs/full/cifar10 --csv results/cifar10.csv
   authors; the JVP is not a forward pass, so its forward count is lower).
 * **Heun on flow-matching models** is the trapezoidal rule in flow time on the velocity (TorchCFM, SiT), not
   EDM's rule in s, which weights the second evaluation by t / t' and degenerates on the step from t = 0.001.
-* **AREX** follows the official code (surrogate, residual profile on 50 Euler steps with 2048 samples, AB2/AB3
+* **AREX** follows the official code (github.com/glasgow233/AREX @ 1024112: surrogate, residual profile on 50 Euler
+  steps with 2048 samples, AB2/AB3
   quadrature, extrapolated profile, AREX-C calibration); `tests/test_equivalence.py` checks it against a copy of
   the official functions.
 * **DPM-Solver-v3** runs the official sampler and statistics (`scripts/run_dpmv3.py`); **CAB** follows the
@@ -220,12 +227,15 @@ python scripts/collect_results.py runs/full/cifar10 --csv results/cifar10.csv
 * **DEIS** is tAB (Zhang & Chen, 2023): Adams-Bashforth on eps with the exponential-integrator weights of a
   Lagrange basis in a time variable, the VP time of EDM on EDM models (diff-sampler's `deis_mode='tab'`, the variant
   with published EDM numbers; our weights use 64-point Gauss-Legendre instead of a 10^4-point Riemann sum), flow
-  time on flow models, `--deis-time s` for rho-AB. **iPNDM** is the fixed-step Adams-Bashforth of order 4 on eps in s,
+  time on flow models, `--deis-time s` for rho-AB. The study uses three nodes (`--order 3`, tAB2: quadratic
+  extrapolation, third order like DPM-Solver++(3M) and UniPC). The diff-sampler README reports four nodes (tAB3,
+  `--order 4`), which `protocol/64_baseline_settings.sh` runs as well. **iPNDM** is the fixed-step Adams-Bashforth of
+  order 4 on eps in s,
   with lower orders at the start, as in diff-sampler.
 * **aDDIM** (Heek et al., 2024, Alg. 3) uses `x_var(s)` calibrated on training images
   (`scripts/calibrate_addim.py`, eta = 0.75). Alg. 3 applies the inflated update at every step, the last one
-  included, which leaves a residual of norm `sqrt(d x_var(s_{N-1}))` in the output: negligible with the hundreds of
-  steps of the paper, not with 5-20. Whether the last step is plain DDIM (`--final-mean`) is selected on held-out
+  included, which leaves a residual of norm `sqrt(d x_var(s_{N-1}))` in the output: negligible with the 64
+  steps or more of its authors, not with 5-20. Whether the last step is plain DDIM (`--final-mean`) is selected on held-out
   seeds; the choice can only help the baseline.
 * **CAS** (Schioppa et al., 2026) follows the reference code of their Appendix C: DDIM with the data prediction
   replaced by a sample of `N(D, s^2 dD/dy)`, one Hutchinson probe through a JVP, variances per ConvDCT (8 x 8)

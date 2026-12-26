@@ -10,7 +10,7 @@ from .models import load_model
 from .sampling import Method
 
 
-# grids selectable by number (aDDIM and CAS on EDM models): the solver's default, uniform logSNR, and the flow grid
+# grids selectable by number (aDDIM, CAS and AREX on EDM models): the solver's default, uniform logSNR, and the flow grid
 # sigma = (1 - t) / t uniform in t from 1 / (1 + 80) to 1, whose last step goes from about 0.25 to 0 (EDM's s_max = 80)
 GRID_CHOICES = {0: "", 1: "logsnr", 2: "uniform_t:t_min=0.012345679012345678"}
 
@@ -66,7 +66,8 @@ def add_method_args(p, nfe_required=True):
                         + ", ".join(f"{k} = {v or 'default'}" for k, v in sorted(GRID_CHOICES.items())))
     g.add_argument("--grid-end", default="auto", choices=["auto", "zero", "smin"],
                    help="end of the grid (schedules.py): auto = the solver's convention (sampling.grid_spec)")
-    g.add_argument("--order", type=int, default=0)
+    g.add_argument("--order", type=int, default=0,
+                   help="order of a multistep solver = nodes of its quadrature, 0 = default (DEIS 3 = tAB2, 4 = tAB3)")
     g.add_argument("--variant", default="bh2", choices=["bh1", "bh2"])
     g.add_argument("--gamma", type=float, default=0.9, help="CAB defect-correction weight")
     g.add_argument("--eta", type=float, default=1.0, help="DDIM-eta")
@@ -119,13 +120,15 @@ CFG_INTERVAL_PRESETS = {
 
 def set_option(a, name, v):
     """Set a selectable option from its numeric value (select_rho.py): UniPC's variant is 1 (bh1) or 2 (bh2), the
-    CFG interval a key of CFG_INTERVAL_PRESETS, boolean options are 0 / 1."""
+    CFG interval a key of CFG_INTERVAL_PRESETS, boolean options are 0 / 1, the solver order is an integer."""
     if name == "variant":
         a.variant = {1: "bh1", 2: "bh2"}[int(round(float(v)))]
     elif name == "grid_choice":
         a.grid_choice = int(round(float(v)))
     elif name == "cfg_interval_preset":
         a.cfg_interval_preset = int(round(float(v)))
+    elif name == "order":
+        a.order = int(round(float(v)))
     else:
         setattr(a, name, float(v))
 

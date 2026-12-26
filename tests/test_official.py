@@ -230,6 +230,8 @@ def _run_ours(solver, nfe, gmm, z, **kw):
     m = Method(solver=solver, nfe=nfe, **kw)
     sig = build_grid(model, m)
     opts = deis_options(model, m) if solver == "deis" else {}
+    if m.order:
+        opts["order"] = m.order
     calls = [0]
 
     def den(y, s):
@@ -240,7 +242,8 @@ def _run_ours(solver, nfe, gmm, z, **kw):
 
 
 @pytest.mark.parametrize("nfe", [3, 4, 5, 6, 8, 10, 15])
-def test_deis_tab3_matches_diff_sampler(nfe):
+@pytest.mark.parametrize("order", [2, 3, 4])                  # number of nodes: tAB1, tAB2 (our default), tAB3 (README)
+def test_deis_matches_diff_sampler(nfe, order):
     ds, ut = _diff_solvers()
     gmm = random_mixture(d=4, seed=41)
     z = torch.randn(5, 4, generator=torch.Generator().manual_seed(8), dtype=torch.float64)
@@ -248,11 +251,11 @@ def test_deis_tab3_matches_diff_sampler(nfe):
     torch.set_default_dtype(torch.float64)
     try:
         t_steps = ut.get_schedule(nfe + 1, 0.002, 80.0, schedule_type="time_uniform", schedule_rho=2)
-        C = ut.get_deis_coeff_list(t_steps, 3, deis_mode="tab")
-        ref = ds.deis_sampler(_DSNet(gmm), z, num_steps=nfe + 1, max_order=3, coeff_list=C, t_steps=t_steps)
+        C = ut.get_deis_coeff_list(t_steps, order, deis_mode="tab")
+        ref = ds.deis_sampler(_DSNet(gmm), z, num_steps=nfe + 1, max_order=order, coeff_list=C, t_steps=t_steps)
     finally:
         torch.set_default_dtype(old)
-    out, sig, calls = _run_ours("deis", nfe, gmm, z, order=3)
+    out, sig, calls = _run_ours("deis", nfe, gmm, z, order=order)
     assert calls == nfe
     assert np.allclose(sig, t_steps.numpy(), rtol=1e-6)
     # their weights are a 10^4-point Riemann sum, ours 64-point Gauss-Legendre

@@ -25,7 +25,8 @@ Solvers (NFE = number of steps N unless noted):
                              order p (official implementation's coefficients)
   deis                       DEIS (Zhang & Chen): Adams-Bashforth on eps with exponential-integrator weights, the
                              Lagrange basis in a time variable: VP time t (tAB, the DEIS of diff-sampler's
-                             published EDM numbers), flow time, or s itself (rho-AB)
+                             published EDM numbers), flow time, or s itself (rho-AB).  order = number of nodes:
+                             3 (default) is tAB2 of Zhang & Chen, who count the polynomial degree, 4 is tAB3
   ipndm                      improved PNDM: fixed Adams-Bashforth coefficients on eps in s (max order 4)
   heun                       EDM's deterministic Heun (Karras et al., Alg. 1); 2N - 1 NFE on a grid ending at 0,
                              2N NFE on a grid ending at s_min (no Euler step).  flow=True (flow-matching
@@ -479,7 +480,7 @@ def addim(den, y, sig, gc=None, xvar=None, final_mean=False, **_):
     xvar(s): per-dimension posterior variance of x given y (analytic: 0.1 v s^2 / (v + s^2) with v = 0.5;
     or eta * measured MSE of the denoiser, see scripts/calibrate_addim.py).  As in Alg. 3 the update is applied at
     every step, the last one included, so the output keeps a residual of norm sqrt(d xvar(s_{N-1})): negligible
-    with the hundreds of steps of the paper, not with 5 - 20.  final_mean=True: the last step is plain DDIM (an
+    with the 64 steps or more of its authors, not with 5 - 20.  final_mean=True: the last step is plain DDIM (an
     option of ours, chosen on held-out seeds like the other baselines' parameters)."""
     if gc is not None:
         raise ValueError("aDDIM is a baseline; GC is not defined for it")

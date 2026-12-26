@@ -1,7 +1,7 @@
 """AREX (Lin et al., 2026): exact affine transport under a moment-matched Gaussian surrogate plus a quadrature of the
-residual field, with the per-direction residual-magnitude profile.  Port of the official implementation (MIT
-licence, scripts/cifar10/arex_cifar10.py and scripts/imagenet/arex_sit.py), written for any Gaussian model of
-gaussian.py and any denoiser.
+residual field, with the per-direction residual-magnitude profile.  Port of the official implementation
+(github.com/glasgow233/AREX, MIT licence, scripts/cifar10/arex_cifar10.py and scripts/imagenet/arex_sit.py), written
+for any Gaussian model of gaussian.py and any denoiser.
 
 Flow-matching coordinates x_t = (1 - t) x0 + t x1 (t = 1 is data), so x_t = t y and s = (1 - t) / t in the
 variance-exploding coordinates of the rest of the package.  In the eigenbasis (z = fwd(x)) of the surrogate

@@ -96,7 +96,9 @@ class Method:
 
 # Variance-exploding (EDM / EDM2) models: the grid each solver is run on when --grid is not given, as in the authors'
 # code and published EDM results (DPM-Solver-v3, Table 1; diff-sampler, README, 'General Settings').  DPM-Solver++
-# and UniPC: uniform logSNR; DEIS: tAB on quadratic VP time steps; the others: EDM's rho = 7 polynomial.  Every solver except Heun and CAB integrates N intervals from
+# and UniPC: uniform logSNR; DEIS: tAB on quadratic VP time steps; the others: EDM's rho = 7 polynomial (also AREX,
+# whose authors report no EDM results).  protocol/64_baseline_settings.sh selects the time steps on held-out seeds.
+# Every solver except Heun and CAB integrates N intervals from
 # s_max to s_min and returns y(s_min) (no denoising step; schedules.py, end='smin').  Heun as in the Heun baseline of
 # the DPM-Solver-v3 code (codebases/edm/samplers/heun.py), which produced its published EDM numbers: an even budget
 # of 2N NFE is N Heun steps to s_min; an odd budget 2N + 1 adds EDM's final Euler step to 0 (EDM's own sampler).

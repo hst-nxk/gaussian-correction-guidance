@@ -17,12 +17,12 @@ DPMV3 = {
 }
 # diff-sampler (Zhou et al., the code of AMED-Solver, CVPR 2024; github.com/zju-pi/diff-sampler @ 12513d1,
 # diff-solvers-main/README.md, "FID on CIFAR-10"; the even-NFE values are also AMED Table 10): rho = 7 grid
-# 80 -> 0.002, no denoising step; DEIS-tAB3 on quadratic VP time steps; iPNDM order 4.  Their DPM-Solver++ and UniPC
+# 80 -> 0.002, no denoising step; DEIS-tAB3 (four nodes) on quadratic VP time steps; iPNDM order 4.  Their DPM-Solver++ and UniPC
 # clip the data prediction to [-1, 1] (dynamic thresholding), so those two are compared with DPM-Solver-v3 only.
 DIFFSAMPLER = {
     "ddim": {5: 49.66, 6: 35.62, 8: 22.32, 10: 15.69},
     "ipndm": {5: 13.59, 6: 7.05, 8: 3.69, 10: 2.77},
-    "deis": {5: 14.39, 6: 9.40, 8: 5.55, 10: 4.09},
+    "deis-tab3": {5: 14.39, 6: 9.40, 8: 5.55, 10: 4.09},
     "heun": {6: 99.74, 8: 38.06, 10: 15.93},
 }
 

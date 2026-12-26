@@ -324,6 +324,61 @@ def test_select_rho_extend_evaluates_only_new_candidates(tmp_path, monkeypatch):
     assert seen == [] and json.loads(out.read_text()) == res
 
 
+def test_merge_sel_joins_candidates_and_sets_every_parameter(tmp_path):
+    """scripts/merge_sel.py: AREX's rho = 7 selection (param arex_rho) and one over other time steps (grid_choice,
+    arex_rho) become one selection; sample.py --select-from then sets the grid and rho, and the CAB order is an int."""
+    import argparse
+    import json
+    import os
+    import subprocess
+    import sys
+    from gcgg import cli
+    old = {"param": "arex_rho", "n_sel": 4, "solver": "arex", "values": "0.2,0.35", "best": {},
+           "fid": {"5": {"0.2": 3.0, "0.35": 2.0}, "10": {"0.2": 1.5, "0.35": 1.0}, "15": {"0.2": 1.0, "0.35": 2.0}}}
+    new = {"param": "grid_choice,arex_rho", "n_sel": 4, "solver": "arex", "values": "1,2;0.2,0.35", "best": {},
+           "fid": {"5": {"1,0.2": 2.5, "2,0.35": 1.9}, "10": {"1,0.2": 1.1, "2,0.35": 1.2}}}
+    for name, d in (("old", old), ("new", new)):
+        (tmp_path / f"{name}.json").write_text(json.dumps(d))
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    cmd = [sys.executable, os.path.join(root, "scripts", "merge_sel.py"), str(tmp_path / "out.json"), "--params",
+           "grid_choice,arex_rho", "--add", str(tmp_path / "old.json"), "grid_choice=0", "--add",
+           str(tmp_path / "new.json")]
+    subprocess.run(cmd, check=True, capture_output=True)
+    res = json.loads((tmp_path / "out.json").read_text())
+    assert res["best"] == {"5": [2.0, 0.35], "10": [0.0, 0.35]}
+    assert res["fid"]["10"] == {"0,0.2": 1.5, "0,0.35": 1.0, "1,0.2": 1.1, "2,0.35": 1.2}
+    p = argparse.ArgumentParser()
+    cli.add_gauss_args(p)
+    cli.add_method_args(p)
+    for nfe, first, last in ((5, 80.0, 0.0), (10, 80.0, 0.002)):
+        a = p.parse_args(["--solver", "arex", "--nfe", str(nfe), "--select-from", str(tmp_path / "out.json")])
+        m = cli.method_from_args(a)
+        sig = build_grid(EDMLike("cpu"), m)
+        assert m.arex_rho == 0.35 and len(sig) == nfe + 1
+        assert sig[0] == pytest.approx(first) and sig[-1] == pytest.approx(last)
+    a = p.parse_args(["--solver", "cab", "--nfe", "5"])
+    cli.set_option(a, "order", 3.0)
+    assert cli.method_from_args(a).order == 3 and isinstance(a.order, int)
+    (tmp_path / "bad.json").write_text(json.dumps(dict(new, n_sel=5)))
+    assert subprocess.run(cmd[:-1] + [str(tmp_path / "bad.json")], capture_output=True).returncode != 0
+    # --keep: the best candidate without GC (gc_rank = -1) among the default and the new time steps
+    own = {"param": "variant,gc_rank", "n_sel": 4, "solver": "unipc", "values": "", "best": {},
+           "fid": {"5": {"1,-1": 9.0, "2,-1": 8.0, "2,0": 5.0}}}
+    more = {"param": "grid_choice,variant,gc_rank", "n_sel": 4, "solver": "unipc", "values": "", "best": {},
+            "fid": {"5": {"2,1,-1": 9.5, "2,2,-1": 8.5, "2,1,0.03": 3.0}}}
+    (tmp_path / "own.json").write_text(json.dumps(own))
+    (tmp_path / "more.json").write_text(json.dumps(more))
+    cmd = cmd[:2] + [str(tmp_path / "all.json"), "--params", "grid_choice,variant,gc_rank", "--add",
+                     str(tmp_path / "own.json"), "grid_choice=0", "--add", str(tmp_path / "more.json")]
+    for keep, want, gc in (([], [2.0, 1.0, 0.03], True), (["--keep", "gc_rank=-1"], [0.0, 2.0, -1.0], False)):
+        subprocess.run(cmd + keep, check=True, capture_output=True)
+        assert json.loads((tmp_path / "all.json").read_text())["best"] == {"5": want}
+        a = p.parse_args(["--solver", "unipc", "--gc", "--nfe", "5", "--select-from", str(tmp_path / "all.json")])
+        m = cli.method_from_args(a)
+        assert m.gc is gc and m.variant == ("bh1" if gc else "bh2") and m.gc_rank == (0.03 if gc else 0.0)
+        assert build_grid(EDMLike("cpu"), m)[-1] == pytest.approx(0.0 if gc else 0.002)
+
+
 def test_seed_gcsmin_matches_select_rho_keys(tmp_path, monkeypatch):
     """seed_gcsmin.py turns a rank selection into a (rank, s_min) selection whose keys select_rho.py --extend
     recognises: only GC with s_min > 0 is evaluated, and gc_s_min reaches the method."""
