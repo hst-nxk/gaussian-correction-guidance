@@ -17,6 +17,7 @@ gcgg/            the package
   solvers.py     DDIM, DPM-Solver++(2M/3M), UniPC, DEIS, iPNDM, Heun, CAB, aDDIM, GE, DDIM-eta, CAS; GC for all
   arex.py        AREX (Lin et al., 2026), ported from the official code (residual profile, AREX-C)
   sadrift.py     SADrift (Li et al., NeurIPS 2026) on SiT-XL/2 through the authors' released sampler
+  dpmv3.py       DPM-Solver-v3 (Zheng et al., 2023) through the official sampler and statistics, also after teleportation
   guidance.py    GG, mean guidance, CFG (with interval), autoguidance, PAG
   models/        EDM, EDM2, SiT-XL/2, TorchCFM, DDPM (diffusers); one denoiser interface D(y, s)
   metrics.py     FID / IS (Inception TorchScript), FD_DINOv2, precision / recall
@@ -120,9 +121,10 @@ bash protocol/62_arex_ab3.sh
 # UniPC alone and with GC-R on SiT-XL/2 with CFG 1.5 at 4 and 8 NFE, the budgets of the SiT table of the AREX paper, to
 # stand beside its published FIDs (AREX-C, DPM-Solver-v3, CAB, STORK-4, A-FloPS); after 62; about 3.5 h
 bash protocol/63_sit_nfe48.sh
-# settings kept at one value above, on the held-out seeds and then with 50k samples where the choice changes: DEIS with
-# four nodes (tAB3) on EDM uncond-VP, the time steps of AREX and of the multistep solvers (alone and with GC-R) on the
-# EDM models, and order 2 or 3 of CAB (results/baseline_settings_<TAG>.txt)
+# settings kept at one value above, on the held-out seeds and then with 50k samples where the choice changes: the time
+# steps of AREX and of the multistep solvers (alone and with GC-R) on the EDM models, teleportation with UniPC, iPNDM and
+# DPM-Solver-v3, order 2 or 3 of CAB, DEIS with four nodes (tAB3), and UniPC of order 2 on SiT with CFG; part by part,
+# 46 to 95 h (results/baseline_settings_<TAG>.txt, with the published values beside ours)
 bash protocol/64_baseline_settings.sh
 ```
 
@@ -215,7 +217,8 @@ python scripts/collect_results.py runs/full/cifar10 --csv results/cifar10.csv
   steps with 2048 samples, AB2/AB3
   quadrature, extrapolated profile, AREX-C calibration); `tests/test_equivalence.py` checks it against a copy of
   the official functions.
-* **DPM-Solver-v3** runs the official sampler and statistics (`scripts/run_dpmv3.py`); **CAB** follows the
+* **DPM-Solver-v3** runs the official sampler and statistics (`scripts/run_dpmv3.py`, or `--solver dpmv3` through
+  `gcgg/dpmv3.py`, which gives the same samples and can start after a teleportation); **CAB** follows the
   official code (github.com/Anuska-Roy/CAB @ 941180a): for EDM `generate_cab.py` (Euler, AB2, then AB-p with the
   defect correction; `cab_edm` time steps), for flow-matching models `scheduling_cab.py` (the first two steps on the
   velocity in sigma = 1 - t, Euler then AB2 with weights 3/2, -1/2; then CAB on eps in lambda = s).
@@ -250,7 +253,11 @@ python scripts/collect_results.py runs/full/cifar10 --csv results/cifar10.csv
 * **Teleportation** moves the initial noise with the exact Gaussian flow from the model's largest noise level to
   the selected level, then runs the solver on a fresh grid of the same family from that level, as
   `edm_analytical_massprod_O2.py` of github.com/Animadversio/GaussianTeleportationDiffusion (whose `edm_x_t_traj` is
-  `GaussianModel.flow`). The official code runs EDM's Heun after the jump; we pair it with DPM-Solver++(2M).
+  `GaussianModel.flow`), which runs EDM's Heun after the jump.  The authors' second experiment (Fig. 31) starts the
+  samplers of the DPM-Solver-v3 code at the selected level instead: DPM-Solver++, UniPC and DPM-Solver-v3 of order 3 on
+  uniform logSNR steps.  We pair it with DPM-Solver++(2M), and in `protocol/64_baseline_settings.sh` with UniPC, iPNDM
+  and DPM-Solver-v3, whose statistics keep their noise levels.  Without teleportation, our FIDs of DPM-Solver++(3M),
+  UniPC and DPM-Solver-v3 agree with that figure within 0.2 (`scripts/compare_published.py --table settings`).
 * **Gaussian-optimised time steps** use the schedule family of Hurault et al. (`theory.generalized_sigma` of
   github.com/samuro95/diffusion-discretization-error, checked in `tests/test_conventions.py`, on their uniform time
   grid ending at 0). The authors fix `c = 0.006` and vary beta for Euler-Maruyama with 100 steps; we choose

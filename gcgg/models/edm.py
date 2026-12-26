@@ -49,6 +49,7 @@ class EDMModel(DiffusionModel):
     def __init__(self, pkl, repo_dir, device="cuda", name=None):
         super().__init__(device)
         _use_repo(repo_dir, "edm")
+        self.third_party = os.path.dirname(repo_dir)          # DPM-Solver-v3 (gcgg/dpmv3.py) lives next to EDM
         self.net = _load_pickle(pkl)["ema"].to(self.device).eval().requires_grad_(False)
         self.name = name or os.path.basename(pkl)
         self.shape = (self.net.img_channels, self.net.img_resolution, self.net.img_resolution)

@@ -3,7 +3,8 @@
 (EDM CIFAR-10 uncond-VP, 50k samples).
 
   python scripts/compare_published.py results/reproduce_cifar10_full.csv            (EDM uncond-VP, protocol/05)
-  python scripts/compare_published.py results/reproduce_icfm_full.csv --table arex  (TorchCFM I-CFM, protocol/06)"""
+  python scripts/compare_published.py results/reproduce_icfm_full.csv --table arex  (TorchCFM I-CFM, protocol/06)
+  python scripts/compare_published.py results/cifar10_full.csv --table settings     (EDM VP models, protocol/64)"""
 import argparse
 import csv
 
@@ -37,6 +38,25 @@ AREX = {
     "dpmpp": {4: 43.18, 8: 11.48, 16: 6.74},
     "unipc": {4: 36.53, 8: 10.49, 16: 7.14},
 }
+# Wang & Vastola (TMLR 2024), Fig. 31, EDM uncond-VP: analytical teleportation with the samplers of the DPM-Solver-v3
+# code (order 3, uniform logSNR steps from the skip level to 0.002), 50k samples.  The skip level is the best of
+# {1, 2.5, 5, 10, 20, 40, 80} on the reported FID, ours is selected on held-out seeds.  UniPC = the better of bh1 and
+# bh2 at each NFE.  The rows without teleportation are their skip level 80.
+TELEPORT = {
+    "uvp/dpmpp3m": {5: 25.15, 6: 12.25, 8: 4.56, 10: 3.07},
+    "uvp/unipc": {5: 24.03, 6: 11.46, 8: 4.00, 10: 2.97},
+    "uvp/dpmv3": {5: 12.42, 6: 8.73, 8: 3.62, 10: 2.65},
+    "uvp/tele+unipc": {5: 7.53, 6: 5.49, 8: 3.50, 10: 2.59},
+    "uvp/tele+dpmv3": {5: 9.63, 6: 5.51, 8: 2.86, 10: 2.45},
+}
+# CAB (arXiv 2605.16736), Tables 8 and 14 (order 3 with the second-order corrector), "CIFAR-10 (VP)", 50k samples.  The
+# text calls the model unconditional, but the FID of 1.77 at 40 NFE is below the 1.97 of EDM's unconditional VP model
+# and close to the 1.79 of the class-conditional one.
+CAB = {
+    "cvp/cab": {6: 7.81, 8: 4.32, 10: 3.11},
+    "cvp/cab3": {4: 22.80, 6: 7.62, 8: 4.15, 10: 3.00},
+    "uvp/cab": {6: 7.81, 8: 4.32, 10: 3.11},
+}
 # a published row that is the best of several of our runs (the variant or order the authors selected)
 BEST_OF = {
     "edm": {"unipc": ("unipc-bh1", "unipc-bh2")},
@@ -45,6 +65,8 @@ BEST_OF = {
 TABLES = {
     "edm": (("DPM-Solver-v3 Tab. 1", DPMV3), ("diff-sampler README", DIFFSAMPLER)),
     "arex": (("AREX Tab. 1", AREX),),
+    "settings": (("Wang & Vastola Fig. 31", TELEPORT), ("CAB Tab. 8 / 14", CAB),
+                 ("diff-sampler README", {"uvp/deis-tab3": {4: 25.66, **DIFFSAMPLER["deis-tab3"]}})),
 }
 
 
@@ -62,7 +84,7 @@ def main():
     for src, table in TABLES[a.table]:
         for m, vals in table.items():
             for n, pub in vals.items():
-                names = BEST_OF[a.table].get(m)
+                names = BEST_OF.get(a.table, {}).get(m)
                 if names:
                     cand = [ours[(k, n)] for k in names if (k, n) in ours]
                     v = min(cand) if cand else None

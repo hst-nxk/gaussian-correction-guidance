@@ -107,7 +107,7 @@ class Method:
 # to remove it (flow grids end with such a step).  On EDM their grid is therefore selected on held-out seeds among
 # edm, logsnr and uniform_t (the flow grid sigma = (1 - t) / t, last step from about 0.25 to 0); see 00_prepare_*.sh.
 # Flow-matching and DDPM models use their own grid, which ends at s = 0 (t = 1).
-VE_GRID = {"dpmpp2m": "logsnr", "dpmpp3m": "logsnr", "unipc": "logsnr", "deis": "vp_time"}
+VE_GRID = {"dpmpp2m": "logsnr", "dpmpp3m": "logsnr", "unipc": "logsnr", "deis": "vp_time", "dpmv3": "logsnr"}
 ZERO_END = ("cab",)
 
 
@@ -236,6 +236,14 @@ class Sampler:
             self.sig = [float(k) / (n - 1) for k in range(n)]   # t, not sigma
         else:
             self.sig = build_grid(model, method)
+        if method.solver == "dpmv3":                         # official sampler and statistics (gcgg/dpmv3.py)
+            from . import dpmv3
+            if method.gc or method.grid or method.grid_end != "auto" or method.prior != "model":
+                raise ValueError("DPM-Solver-v3 runs as released: its own logSNR steps, model prior, no GC")
+            self.v3 = dpmv3.build(model, method.nfe, float(method.teleport) or dpmv3.S_MAX,
+                                  getattr(model, "third_party", "third_party"))
+            if method.teleport:
+                self.sig = [float(t) for t in self.v3.timesteps]   # the tabulated levels nearest to the grid
         self.sur = None
         self.alpha = alpha
         if method.solver == "arex":
@@ -290,6 +298,9 @@ class Sampler:
         if m.solver == "arex":
             y = arex_mod.sample(den, y, self.sig, self.sur, m.arex_scheme, m.arex_rho, center=centers,
                                 center_mode=m.arex_center, m1=self.G.mean.to(torch.float64), alpha=self.alpha)
+        elif m.solver == "dpmv3":
+            from . import dpmv3
+            y = dpmv3.sample(self.v3, den, y, model.shape)
         else:
             opts = {}
             if m.order:

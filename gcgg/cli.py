@@ -45,7 +45,7 @@ def add_gauss_args(p):
 def add_method_args(p, nfe_required=True):
     g = p.add_argument_group("method")
     g.add_argument("--solver", default="dpmpp2m",
-                   help="ddim dpmpp2m dpmpp3m unipc deis ipndm heun cab addim ge ge2m ddim_eta cas arex sadrift")
+                   help="ddim dpmpp2m dpmpp3m unipc deis ipndm heun cab addim ge ge2m ddim_eta cas arex sadrift dpmv3")
     g.add_argument("--sadrift-strength", type=float, default=0.75, help="SADrift drift strength in [0, 1)")
     g.add_argument("--sadrift-ou", action="store_true", help="SADrift with its optional calibrated OU variant")
     g.add_argument("--gc", action="store_true", help="Gaussian correction")
