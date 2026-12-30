@@ -220,6 +220,22 @@ def test_matches_official_arex_c(scheme, with_profile):
     assert torch.allclose(out, ref, rtol=1e-8, atol=1e-8), float((out - ref).abs().max())
 
 
+@pytest.mark.parametrize("scheme", ["one", "ab2", "ab3"])
+def test_arex_with_a_singular_covariance(scheme):
+    """Eigenvalues of zero (fewer samples than dimensions) are raised to 1e-8 as in the official moments (arex/cfm.py,
+    scripts/sana/sana_moments.py); at zero the weights of the last step would be 0 / 0."""
+    gmm, G, mu, off, v_theta, prof = _arex_setup(True)
+    lam = torch.where(G.lam > G.lam.sort().values[1], G.lam, 0.0)
+    G = gaussian.Full(mu, lam, G.U, (5,), basis_dtype=torch.float64)
+    off.lam = lam.clamp_min(1e-8)
+    x0 = torch.randn(8, 5, generator=torch.Generator().manual_seed(3), dtype=torch.float64)
+    ref = off.sample_cfsc(v_theta, x0, scheme, 0.35, 4, 1e-3, mu, 0.3)
+    out = arex.sample(gmm.denoise, x0 / 1e-3, schedules.uniform_t(4, 1e-3), arex.Surrogate(G, prof), scheme, 0.35,
+                      center_mode="alpha", m1=mu, alpha=0.3)
+    assert int((lam == 0).sum()) == 2 and torch.isfinite(out).all()
+    assert torch.allclose(out, ref, rtol=1e-8, atol=1e-8), float((out - ref).abs().max())
+
+
 def test_arex_exact_on_gaussian():
     from helpers import random_gaussian
     G, mean, cov = random_gaussian(d=6, seed=8)

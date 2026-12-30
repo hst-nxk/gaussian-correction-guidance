@@ -1,7 +1,7 @@
 # Python >= 3.9.  torch / torchvision are NOT listed here: install a CUDA build that matches the driver first, e.g.
 #   pip install torch==2.5.1 torchvision==0.20.1 --index-url https://download.pytorch.org/whl/cu121
-# (developed and tested with torch 2.5.1+cu121, diffusers 0.35.2, huggingface_hub 0.36.2).  Listing torchvision
-# unpinned lets pip replace the installed torch with the newest wheel, which may need a newer driver.
+# (developed and tested with torch 2.5.1+cu121, diffusers 0.35.2, transformers 4.44.2, huggingface_hub 0.36.2).
+# Listing torchvision unpinned lets pip replace the installed torch with the newest wheel, which may need a newer driver.
 numpy
 scipy
 pillow
@@ -9,7 +9,8 @@ requests                    # dnnlib of the EDM / EDM2 repositories
 click
 psutil
 timm>=0.9,<1.1              # SiT (PatchEmbed, Attention, Mlp)
-diffusers>=0.25,<0.36       # SD-VAE of SiT, google/ddpm-cifar10-32, DPM-Solver++ equivalence test
+diffusers>=0.25,<0.36       # SD-VAE of SiT, google/ddpm-cifar10-32, DPM-Solver++ equivalence test; SANA needs 0.35
+transformers>=4.44,<5       # SANA: Gemma-2 text encoder and its tokenizer
 huggingface_hub>=0.23,<1.0  # transformers / tokenizers in a shared environment need < 1.0
 safetensors
 pyarrow                     # parquet data sources (optional)

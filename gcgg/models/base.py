@@ -17,6 +17,8 @@ Attributes used by the samplers:
                       'fm'  y0 = (1 + s0) xi      (x_{t0} = xi, flow-matching convention)
                       'vp'  y0 = sqrt(1 + s0^2) xi (x_T = xi, DDPM convention)
     default_grid    grid spec of schedules.make and its defaults (s_min, s_max, rho, t_min)
+    timesteps       {noise level: network timestep} set by the sampler for models whose released pipeline rounds its
+                    timesteps (integer_timesteps = True: SANA); None: the model's own map
     rows            number of per-sample network forward passes so far (a CFG double batch counts twice)
 """
 import contextlib
@@ -75,6 +77,8 @@ class DiffusionModel:
     grid_defaults = {"s_min": 0.002, "s_max": 80.0, "rho": 7.0}
     supports_cfg = False
     supports_pag = False
+    integer_timesteps = False
+    timesteps = None
 
     def __init__(self, device="cpu"):
         self.device = torch.device(device)
@@ -97,6 +101,11 @@ class DiffusionModel:
     def jvp_context(self):
         """Context in which torch.func.jvp runs through the network (covariance-aware sampling)."""
         return forward_ad_friendly()
+
+    def noise(self, seeds, rnd):
+        """N(0, I) noise (B, *shape) of the samples `seeds`: one generator per sample (rnd, a StackedRandomGenerator).
+        SANA overrides this with the noise of the official AREX scripts."""
+        return rnd.randn([len(seeds), *self.shape], device=self.device)
 
     def denoise_cfg(self, y, s, labels):
         """(D_cond, D_uncond).  Models with CFG support override this with one double-batch forward."""

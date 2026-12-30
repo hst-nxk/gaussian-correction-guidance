@@ -33,7 +33,7 @@ class Surrogate:
     def __init__(self, G, profile=None, nq=160):
         """G: gaussian.GaussianModel (its basis and eigenvalues).  profile: dict {'u': (S,), 'phi': (S, m)} or None."""
         self.G = G
-        self.lam = G.lam                                   # float64 (m,)
+        self.lam = G.lam.clamp_min(1e-8)                   # float64 (m,), with the floor of the official moments
         self.nq = nq
         self.UG = self.PHI = None
         if profile is not None:

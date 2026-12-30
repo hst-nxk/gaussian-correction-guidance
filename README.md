@@ -19,13 +19,14 @@ gcgg/            the package
   sadrift.py     SADrift (Li et al., NeurIPS 2026) on SiT-XL/2 through the authors' released sampler
   dpmv3.py       DPM-Solver-v3 (Zheng et al., 2023) through the official sampler and statistics, also after teleportation
   guidance.py    GG, mean guidance, CFG (with interval), autoguidance, PAG
-  models/        EDM, EDM2, SiT-XL/2, TorchCFM, DDPM (diffusers); one denoiser interface D(y, s)
-  metrics.py     FID / IS (Inception TorchScript), FD_DINOv2, precision / recall
+  models/        EDM, EDM2, SiT-XL/2, TorchCFM, DDPM (diffusers), SANA (diffusers); one denoiser interface D(y, s)
+  metrics.py     FID / IS (Inception TorchScript), FD_DINOv2, precision / recall, FID of the SANA toolkit
   sampling.py    one method configuration -> samples; runner.py: rank files with feature statistics
 scripts/         sample, evaluate, fit_gaussian, make_ref_stats, measure_profile, select_rho (held-out selection),
                  calibrate_addim, optimize_schedule, run_dpmv3, self_sample, traj_error (integration error),
                  remainder_spectrum (per-step remainder diagnostic), gmm_gc_error / gmm_gc_smin (exact mixtures),
-                 collect_results, collect_traj, compare_published, run_queue
+                 collect_results, collect_traj, compare_published, run_queue; for SANA: sana_text (text embeddings),
+                 sana_check (against the released pipeline), sana_refs (MJHQ-30K statistics), sana_profile
 protocol/        the study as job lists (see below)
 pilot/           self-contained scripts of the DDPM pilot, the MNIST study and the toy problems (own README)
 tests/           CPU tests (exactness of GC, convergence orders, equivalence with official implementations)
@@ -37,9 +38,9 @@ tests/           CPU tests (exactness of GC, convergence orders, equivalence wit
 # Python >= 3.9.  First a CUDA build of PyTorch that matches the driver (developed with 2.5.1+cu121):
 pip install torch==2.5.1 torchvision==0.20.1 --index-url https://download.pytorch.org/whl/cu121
 pip install -r requirements.txt    # does not touch torch; pins diffusers < 0.36, huggingface_hub < 1.0
-bash setup_third_party.sh          # EDM, EDM2, SiT, TorchCFM 1.0.4, DPM-Solver-v3 at pinned commits
-bash download_checkpoints.sh       # [all|cifar|img64|sit]: checkpoints into ckpt/, references into refs/
-python -m pytest -q tests          # CPU, about 30 s
+bash setup_third_party.sh          # EDM, EDM2, SiT, TorchCFM 1.0.4, DPM-Solver-v3, official baselines, at pinned commits
+bash download_checkpoints.sh       # [all|cifar|img64|sit|sana]: checkpoints into ckpt/, references into refs/
+python -m pytest -q tests          # CPU, a few minutes
 ```
 
 Manual steps:
@@ -126,6 +127,11 @@ bash protocol/63_sit_nfe48.sh
 # DPM-Solver-v3, order 2 or 3 of CAB, DEIS with four nodes (tAB3), and UniPC of order 2 on SiT with CFG; part by part,
 # 46 to 95 h (results/baseline_settings_<TAG>.txt, with the published values beside ours)
 bash protocol/64_baseline_settings.sh
+# text-to-image: SANA-0.6B at 512 x 512 with CFG 4.5 on MJHQ-30K, in the setting of the AREX paper (selections on the
+# first 1,000 prompts, FID on the other 29,000): DPM-Solver++(2M) and UniPC alone, with GC-R and with GC, AREX-C-AB2 and
+# AB3, at 4 to 10 NFE.  Needs download_checkpoints.sh sana (12.6 GB); starts with a check against the released pipeline
+# and a rehearsal on small numbers; estimated 2.5 to 3 days (results/sana_<TAG>.md, results/sana_vs_published_<TAG>.md)
+bash protocol/65_sana.sh
 ```
 
 Settings (environment variables, see `protocol/lib.sh`): `NFES` (main budgets, default `4 5 6 8 10`), `NFES_HIGH`
@@ -146,6 +152,7 @@ Job counts of the full study (`DRY=1`): CIFAR-10 340 (tier 1) + 184 (tier 3), Im
 | CIFAR-10 | EDM uncond-VP and cond-VP, TorchCFM I-CFM and OT-CFM | full covariance (d = 3072) |
 | ImageNet-64 | EDM2-S (FID preset), EDM2-S + XS autoguidance (FID preset) | class means, within-class full covariance (d = 12288) |
 | ImageNet-256 | SiT-XL/2 on SD-VAE latents, without guidance and with CFG 1.5 | class means, within-class full covariance (d = 4096) |
+| MJHQ-30K | SANA-0.6B, text-to-image at 512 x 512 on DC-AE latents, CFG 4.5 | center from the first evaluation, within-prompt full covariance of self-samples (d = 8192) |
 
 * **Solvers**, alone, with full GC and with GC-R: DDIM, DPM-Solver++(2M), (3M), UniPC (order 3, bh1 or bh2 selected on
   held-out seeds), DEIS (tAB2) and iPNDM (order 4) at 4, 5, 6, 8, 10 NFE on CIFAR-10 (15 and 20 NFE for the main
@@ -274,5 +281,19 @@ python scripts/collect_results.py runs/full/cifar10 --csv results/cifar10.csv
   about 8x faster); precision / recall with k = 3 on Inception features against 50k reference images (the 10k
   ADM reference batch on ImageNet-256). References: EDM's CIFAR-10 statistics, EDM2's ImageNet-64 statistics, the ADM
   ImageNet-256 batch; the missing DINOv2 statistics are computed from the training images.
+* **SANA** (`gcgg/models/sana.py`, `protocol/65_sana.sh`) follows the released pipeline (`SanaPipeline` of diffusers
+  0.35.2, checkpoint `Efficient-Large-Model/Sana_600M_512px_diffusers` at a pinned revision) and the official AREX
+  scripts for it: the time steps of the pipeline's scheduler (flow shift 3), CFG on all latent channels, the pipeline's
+  instruction in front of every prompt, 300 tokens, bf16, noise drawn in blocks of 25 samples. The pipeline truncates
+  its timesteps to integers, and DPM-Solver++ and UniPC do so here, alone and with GC; AREX evaluates between the grid
+  points and passes 1000 sigma, as in its script (`--timesteps`). A prompt has no class mean, so `--center alpha` gives
+  GC the center of AREX-C, `m1 + alpha (x1_hat - m1)` with the data prediction `x1_hat` of the solver's own first
+  evaluation. The FID is that of the SANA toolkit (pytorch-fid weights, 512 x 512 images resized bilinearly), on
+  samples that went through quality-95 JPEG as in the AREX script, against the MJHQ-30K images of the same prompts. The
+  prompt file is sorted by category: its first 1,000 prompts, the held-out split of the AREX paper, are all from
+  "animals". `tests/test_sana.py` runs diffusers' schedulers and pipeline, the official AREX scripts (self-samples,
+  moments, alpha, profile, sampler) and the toolkit's FID against ours on a tiny random model, and
+  `scripts/sana_check.py` repeats the comparison with the pipeline on the released weights.
 * **Precision.** Gaussian statistics and feature statistics are accumulated in float64; TF32 is off during
-  sampling. SiT runs in bf16 autocast (as AREX), the DDPM model in fp16, EDM / EDM2 in their native precision.
+  sampling. SiT runs in bf16 autocast (as AREX), SANA in bf16, the DDPM model in fp16, EDM / EDM2 in their native
+  precision.

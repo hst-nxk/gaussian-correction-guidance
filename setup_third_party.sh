@@ -17,6 +17,18 @@ clone() {  # url dir ref
     echo "$2 @ $(git -C "$dir" rev-parse --short HEAD)"
 }
 
+files() {  # github-repository dir ref files...: single files of a large repository
+    local repo=$1 dir=third_party/$2 ref=$3 f
+    shift 3
+    for f in "$@"; do
+        [ -s "$dir/$f" ] && continue
+        mkdir -p "$(dirname "$dir/$f")"
+        curl -fsSL --retry 5 --retry-delay 5 -o "$dir/$f.part" "https://raw.githubusercontent.com/$repo/$ref/$f"
+        mv "$dir/$f.part" "$dir/$f"
+    done
+    echo "$(basename "$dir") @ ${ref:0:7} ($# files)"
+}
+
 clone https://github.com/NVlabs/edm.git                       edm                       008a4e5316c8e3bfe61a62f874bddba254295afb
 clone https://github.com/NVlabs/edm2.git                      edm2                      4bf8162f601bcc09472ce8a32dd0cbe8889dc8fc
 clone https://github.com/willisma/SiT.git                     SiT                       cbde832a40b153ccc79603412409da9c9b0c568c
@@ -27,6 +39,10 @@ clone https://github.com/Anuska-Roy/CAB.git                    CAB              
 clone https://github.com/zju-pi/diff-sampler.git               diff-sampler              12513d19444debda5a6c60cdbcc6ebe542186aed
 # SADrift (NeurIPS 2026), the authors' released SiT sampler, run by gcgg/sadrift.py (solver 'sadrift')
 clone https://github.com/ShiguiLi/SADrift.git                  SADrift                   7cbda5e9158b12d8baf0882bbd6987d5f1b08fe3
+# AREX, the authors' code, and the FID toolkit of SANA: tests/test_sana.py runs our SANA code against both
+clone https://github.com/glasgow233/AREX.git                   AREX                      10241126cbf415c2f220f2223ceba1d28ec3716d
+files NVlabs/Sana Sana e32b52075825e1a770aa3b4fec7f2bbfa28bc0c1 tools/metrics/pytorch-fid/compute_fid.py \
+    tools/metrics/pytorch-fid/src/pytorch_fid/inception.py
 
 EMS=third_party/DPM-Solver-v3/codebases/edm/statistics/edm-cifar10-32x32-uncond-vp
 if [ ! -d "$EMS/0.002_80.0_1200_1024" ]; then

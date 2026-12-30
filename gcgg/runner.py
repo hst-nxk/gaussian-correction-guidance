@@ -14,6 +14,9 @@ def build_detectors(names, inception_path, device):
     names = [m for m in names.split(",") if m]
     if "inception" in names:
         dets.append(metrics.InceptionDetector(inception_path, device))
+    if "inception-pt" in names:                              # the SANA toolkit's FID
+        dets.append(metrics.ToolkitInceptionDetector(os.path.join(os.path.dirname(inception_path), metrics.PT_INCEPTION),
+                                                     device))
     if "dinov2" in names:
         dets.append(metrics.DINOv2Detector(device))
     return dets

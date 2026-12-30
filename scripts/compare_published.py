@@ -4,9 +4,12 @@
 
   python scripts/compare_published.py results/reproduce_cifar10_full.csv            (EDM uncond-VP, protocol/05)
   python scripts/compare_published.py results/reproduce_icfm_full.csv --table arex  (TorchCFM I-CFM, protocol/06)
-  python scripts/compare_published.py results/cifar10_full.csv --table settings     (EDM VP models, protocol/64)"""
+  python scripts/compare_published.py results/cifar10_full.csv --table settings     (EDM VP models, protocol/64)
+  python scripts/compare_published.py results/sana_full.csv profiles/full/sana_rho_ab2.json --table sana
+                                                                                     (SANA on MJHQ-30K, protocol/65)"""
 import argparse
 import csv
+import json
 
 # DPM-Solver-v3 (Zheng et al., NeurIPS 2023), Table 1, EDM block; logSNR grid 80 -> 0.002 (Heun: EDM grid),
 # multistep order 3, UniPC = the better of bh1 and bh2 at each NFE.
@@ -57,6 +60,24 @@ CAB = {
     "cvp/cab3": {4: 22.80, 6: 7.62, 8: 4.15, 10: 3.00},
     "uvp/cab": {6: 7.81, 8: 4.32, 10: 3.11},
 }
+# Lin et al. (2026, AREX), Table 3: SANA-0.6B at 512 x 512, CFG 4.5, FID of the SANA toolkit on the last 29,000 prompts
+# of MJHQ-30K; DPM-Solver++(2M) and UniPC are the factory schedulers of the pipeline (order 2), AREX is AREX-C at
+# rho = 0.35.
+SANA = {
+    "dpmpp2m": {4: 23.77, 5: 15.27, 6: 11.85, 7: 10.09, 8: 9.07, 9: 8.44, 10: 8.18},
+    "unipc": {4: 25.54, 5: 15.72, 6: 12.29, 7: 10.53, 8: 9.57, 9: 8.88, 10: 8.57},
+    "arex-ab2": {4: 8.29, 5: 7.02, 6: 6.69, 7: 6.55, 8: 6.49, 9: 6.54, 10: 6.51},
+    "arex-ab3": {4: 10.08, 5: 7.67, 6: 7.02, 7: 6.84, 8: 6.68, 9: 6.68, 10: 6.61},
+}
+# Table 9 of the same paper: FID on the first 1,000 prompts, on which rho was selected (json files of select_rho.py)
+SANA_HELD_OUT = {
+    "arex-ab2 rho=0.2": {4: 58.52, 8: 48.76},
+    "arex-ab2 rho=0.35": {4: 53.62, 8: 48.24},
+    "arex-ab2 rho=0.5": {4: 55.76, 8: 48.25},
+    "arex-ab3 rho=0.2": {4: 88.13, 8: 49.29},
+    "arex-ab3 rho=0.35": {4: 55.59, 8: 48.29},
+    "arex-ab3 rho=0.5": {4: 55.93, 8: 48.30},
+}
 # a published row that is the best of several of our runs (the variant or order the authors selected)
 BEST_OF = {
     "edm": {"unipc": ("unipc-bh1", "unipc-bh2")},
@@ -67,19 +88,31 @@ TABLES = {
     "arex": (("AREX Tab. 1", AREX),),
     "settings": (("Wang & Vastola Fig. 31", TELEPORT), ("CAB Tab. 8 / 14", CAB),
                  ("diff-sampler README", {"uvp/deis-tab3": {4: 25.66, **DIFFSAMPLER["deis-tab3"]}})),
+    "sana": (("AREX Tab. 9", SANA_HELD_OUT), ("AREX Tab. 3", SANA)),
 }
 
 
 def main():
-    p = argparse.ArgumentParser()
-    p.add_argument("csv")
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("files", nargs="+", help="csv of collect_results.py; json of select_rho.py for AREX's rho (sana)")
     p.add_argument("--table", default="edm", choices=sorted(TABLES))
+    p.add_argument("--tolerance", type=float, default=0.0,
+                   help="exit status 1 if one of our values differs from the published one by more than this percentage")
+    p.add_argument("--tolerance-for", default="", help="substring of the methods that --tolerance looks at")
     a = p.parse_args()
-    rows = list(csv.DictReader(open(a.csv)))
-    ours = {}
-    for r in rows:
-        ours[(r["method"], int(float(r["nfe"])))] = float(r["fid"])
-    print("| method | NFE | ours (50k) | published | source | difference |")
+    ours, off = {}, []
+    for f in a.files:
+        if f.endswith(".json"):
+            with open(f) as fh:
+                sel = json.load(fh)
+            for n, fids in sel["fid"].items():
+                for rho, v in fids.items():
+                    ours[(f"arex-{sel['scheme']} rho={float(rho):g}", int(n))] = v
+            continue
+        with open(f) as fh:
+            for r in csv.DictReader(fh):
+                ours[(r["method"], int(float(r["nfe"])))] = float(r["fid"])
+    print(f"| method | NFE | ours{'' if a.table == 'sana' else ' (50k)'} | published | source | difference |")
     print("|---|---|---|---|---|---|")
     for src, table in TABLES[a.table]:
         for m, vals in table.items():
@@ -93,6 +126,10 @@ def main():
                 cell = f"{v:.2f}" if v is not None else "-"
                 diff = f"{v - pub:+.2f}" if v is not None else "-"
                 print(f"| {m} | {n} | {cell} | {pub:.2f} | {src} | {diff} |")
+                if a.tolerance and a.tolerance_for in m and v is not None and abs(v - pub) > a.tolerance / 100 * pub:
+                    off.append(f"{m} at {n} NFE")
+    if off:
+        raise SystemExit(f"more than {a.tolerance:g} percent from the published value: " + ", ".join(off))
 
 
 if __name__ == "__main__":

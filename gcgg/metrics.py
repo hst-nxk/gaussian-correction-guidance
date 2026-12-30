@@ -4,14 +4,20 @@ recall (Kynkaenniemi et al., 2019; k = 3) on Inception pool features as in the A
 
 Statistics are accumulated in float64 (sum and sum of outer products); pool features are kept in float16 for
 precision / recall, and class probabilities for the Inception score.
+
+SANA on MJHQ-30K uses the FID of the SANA toolkit instead (ToolkitInceptionDetector).
 """
+import io
 import os
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import torch
 import torch.nn.functional as F
 
 INCEPTION_URL = "https://nvlabs-fi-cdn.nvidia.com/stylegan2-ada-pytorch/pretrained/metrics/inception-2015-12-05.pt"
+PT_INCEPTION = "pt_inception-2015-12-05-6726825d.pth"
+PT_INCEPTION_URL = f"https://github.com/mseitzer/pytorch-fid/releases/download/fid_weights/{PT_INCEPTION}"
 
 
 class InceptionDetector:
@@ -33,6 +39,80 @@ class InceptionDetector:
     @torch.no_grad()
     def probs(self, u8):
         return self.net(u8.to(self.device), no_output_bias=True).to(torch.float32)
+
+
+def pytorch_fid_net(path):
+    """The Inception-v3 of pytorch-fid (Apache-2.0), which the SANA toolkit vendors: torchvision's network with 1008
+    classes whose average pooling ignores the padding and whose last block uses max pooling."""
+    from torchvision.models import inception as tv
+
+    class A(tv.InceptionA):
+        def _forward(self, x):
+            pool = self.branch_pool(F.avg_pool2d(x, 3, 1, 1, count_include_pad=False))
+            return super()._forward(x)[:-1] + [pool]
+
+    class C(tv.InceptionC):
+        def _forward(self, x):
+            pool = self.branch_pool(F.avg_pool2d(x, 3, 1, 1, count_include_pad=False))
+            return super()._forward(x)[:-1] + [pool]
+
+    class E(tv.InceptionE):
+        def _forward(self, x):
+            pool = self.branch_pool(F.avg_pool2d(x, 3, 1, 1, count_include_pad=False))
+            return super()._forward(x)[:-1] + [pool]
+
+    class EMax(tv.InceptionE):
+        def _forward(self, x):
+            return super()._forward(x)[:-1] + [self.branch_pool(F.max_pool2d(x, 3, 1, 1))]
+
+    net = tv.Inception3(num_classes=1008, aux_logits=False, init_weights=False)
+    net.Mixed_5b, net.Mixed_5c, net.Mixed_5d = A(192, 32), A(256, 64), A(288, 64)
+    net.Mixed_6b, net.Mixed_6c, net.Mixed_6d, net.Mixed_6e = C(768, 128), C(768, 160), C(768, 160), C(768, 192)
+    net.Mixed_7b, net.Mixed_7c = E(1280), EMax(2048)
+    net.load_state_dict(torch.load(path, map_location="cpu", weights_only=True))
+    pool = torch.nn.MaxPool2d(3, 2)
+    return torch.nn.Sequential(net.Conv2d_1a_3x3, net.Conv2d_2a_3x3, net.Conv2d_2b_3x3, pool, net.Conv2d_3b_1x1,
+                               net.Conv2d_4a_3x3, pool, net.Mixed_5b, net.Mixed_5c, net.Mixed_5d, net.Mixed_6a,
+                               net.Mixed_6b, net.Mixed_6c, net.Mixed_6d, net.Mixed_6e, net.Mixed_7a, net.Mixed_7b,
+                               net.Mixed_7c, torch.nn.AdaptiveAvgPool2d(1), torch.nn.Flatten()).eval().requires_grad_(False)
+
+
+def jpeg_round_trip(img, quality=95):
+    """(H, W, 3) uint8 -> the image that is read back after PIL has saved it as a JPEG file."""
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.fromarray(img).save(buf, format="JPEG", quality=quality)
+    return np.asarray(Image.open(buf))
+
+
+class ToolkitInceptionDetector:
+    """The FID features of the SANA toolkit (github.com/NVlabs/Sana @ e32b520, tools/metrics/pytorch-fid/compute_fid.py)
+    on 512 x 512 images: [0, 1] float32, bilinear resize to 299 x 299, pytorch-fid's Inception.  features() first takes
+    the samples through the quality-95 JPEG files in which the official AREX script stores them; image_features() takes
+    images that already come from files (the references)."""
+    name = "inception-pt"
+    dim = 2048
+
+    def __init__(self, path, device, chunk=50, workers=8):
+        if not os.path.isfile(path):
+            raise FileNotFoundError(f"{path}: download {PT_INCEPTION_URL}")
+        self.device, self.chunk = torch.device(device), chunk
+        self.net = pytorch_fid_net(path).to(self.device, torch.float32)
+        self.pool = ThreadPoolExecutor(workers)
+
+    @torch.no_grad()
+    def image_features(self, u8):
+        if tuple(u8.shape[1:]) != (3, 512, 512):
+            raise ValueError(f"the toolkit's FID is defined on 512 x 512 images, not {tuple(u8.shape[1:])}")
+        out = []
+        for x in u8.split(self.chunk):
+            x = F.interpolate(x.to(self.device, torch.float32) / 255, size=(299, 299), mode="bilinear", align_corners=False)
+            out.append(self.net(2 * x - 1))
+        return torch.cat(out)
+
+    def features(self, u8):
+        imgs = list(self.pool.map(jpeg_round_trip, u8.permute(0, 2, 3, 1).cpu().numpy()))
+        return self.image_features(torch.from_numpy(np.stack(imgs)).permute(0, 3, 1, 2))
 
 
 class DINOv2Detector:
@@ -101,6 +181,9 @@ def frechet_distance(mu1, s1, mu2, s2):
     import scipy.linalg
     m = np.square(mu1 - mu2).sum()
     s = scipy.linalg.sqrtm(np.dot(s1, s2))    # same value as EDM's disp=False (deprecated in SciPy 1.18)
+    if not np.isfinite(s).all():              # singular product (few samples): pytorch-fid adds 1e-6 to both diagonals
+        eye = 1e-6 * np.eye(len(s1))
+        s = scipy.linalg.sqrtm(np.dot(s1 + eye, s2 + eye))
     return float(np.real(m + np.trace(s1 + s2 - s * 2)))
 
 

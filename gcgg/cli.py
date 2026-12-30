@@ -28,6 +28,7 @@ def add_model_args(p):
     g.add_argument("--pag-blocks", default="8x8", help="EDM2 blocks perturbed by PAG (substrings of block names)")
     g.add_argument("--gnet", default=None, help="guiding model of autoguidance (a model name)")
     g.add_argument("--labels", default="balanced", help="balanced (seed %% K) | random (EDM2 convention) | <class>")
+    g.add_argument("--prompts", default="data/sana/mjhq", help="prompt set of SANA (a directory of scripts/sana_text.py)")
 
 
 def add_gauss_args(p):
@@ -37,9 +38,10 @@ def add_gauss_args(p):
     g.add_argument("--rank", type=int, default=None, help="rank of the low-rank model")
     g.add_argument("--gauss-cond", default="auto", choices=["auto", "yes", "no"],
                    help="class means + within-class covariance (auto: for class-conditional models if available)")
-    g.add_argument("--center", default="auto", choices=["auto", "mean", "class", "cfg"],
+    g.add_argument("--center", default="auto", choices=["auto", "mean", "class", "cfg", "alpha"],
                    help="center of the surrogate and of GG: class mean if available (auto), data mean, class mean, "
-                        "or the CFG-extrapolated mean mu_c + w (mu_c - mu)")
+                        "the CFG-extrapolated mean mu_c + w (mu_c - mu), or (GC only) AREX-C's center m1 + alpha "
+                        "(D(y_0, s_0) - m1) from the solver's own first evaluation, with the alpha of --profile")
 
 
 def add_method_args(p, nfe_required=True):
@@ -66,6 +68,8 @@ def add_method_args(p, nfe_required=True):
                         + ", ".join(f"{k} = {v or 'default'}" for k, v in sorted(GRID_CHOICES.items())))
     g.add_argument("--grid-end", default="auto", choices=["auto", "zero", "smin"],
                    help="end of the grid (schedules.py): auto = the solver's convention (sampling.grid_spec)")
+    g.add_argument("--timesteps", default="auto", choices=["auto", "int", "float"],
+                   help="network timesteps of SANA: the pipeline's truncated integers (its solvers) or 1000 sigma (AREX)")
     g.add_argument("--order", type=int, default=0,
                    help="order of a multistep solver = nodes of its quadrature, 0 = default (DEIS 3 = tAB2, 4 = tAB3)")
     g.add_argument("--variant", default="bh2", choices=["bh1", "bh2"])
@@ -173,14 +177,14 @@ def method_from_args(a):
                   eta=a.eta, prior=a.prior, teleport=a.teleport, center=a.center, arex_scheme=a.arex_scheme,
                   arex_rho=rho, arex_center=a.arex_center, addim_xvar=a.addim_xvar, cas_block=a.cas_block,
                   cas_first_var=a.cas_first_var, cas_jvp=a.cas_jvp, final_mean=bool(a.final_mean), grid_end=a.grid_end, deis_time=a.deis_time,
-                  sadrift_strength=a.sadrift_strength, sadrift_ou=bool(a.sadrift_ou), terms=terms)
+                  sadrift_strength=a.sadrift_strength, sadrift_ou=bool(a.sadrift_ou), timesteps=a.timesteps, terms=terms)
 
 
 def load_from_args(a, device):
     """(model, G, gnet, profile, alpha) for the parsed options."""
     kw = {"precision": a.precision, "vae": a.vae, "vae_path": a.vae_path,
           "pag_layers": [int(v) for v in a.pag_layers.split(",") if v != ""],
-          "pag_blocks": tuple(v for v in a.pag_blocks.split(",") if v)}
+          "pag_blocks": tuple(v for v in a.pag_blocks.split(",") if v), "prompts": a.prompts}
     model = load_model(a.model, a.ckpt_dir, a.third_party, device, **kw)
     gnet = load_model(a.gnet, a.ckpt_dir, a.third_party, device, **kw) if a.gnet else None
     G = None

@@ -9,6 +9,7 @@ Names (checkpoint files are looked up in --ckpt-dir, see download_checkpoints.sh
   cfm-cifar10-{icfm,otcfm,fm}         TorchCFM CIFAR-10 flow-matching models      (third_party/conditional-flow-matching)
   sit-xl2-256                         SiT-XL/2 ImageNet-256 + SD VAE               (third_party/SiT)
   ddpm-cifar10                        google/ddpm-cifar10-32 (diffusers)
+  sana-600m-512                       SANA-0.6B at 512 x 512, prompts as labels (diffusers; prompts=<directory>)
 """
 import os
 
@@ -54,4 +55,8 @@ def load_model(name, ckpt_dir="ckpt", third_party="third_party", device="cuda", 
         local = os.path.join(ckpt_dir, "ddpm-cifar10-32")
         return DDPMCifarModel(local if os.path.isdir(local) else "google/ddpm-cifar10-32", device,
                               **({"precision": kw["precision"]} if kw.get("precision") else {}))
+    if name == "sana-600m-512":
+        from .sana import SanaModel
+        pk = {"precision": kw["precision"]} if kw.get("precision") else {}
+        return SanaModel(os.path.join(ckpt_dir, name), kw["prompts"], device, name=name, **pk)
     raise ValueError(f"unknown model {name}")

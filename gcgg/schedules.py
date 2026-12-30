@@ -18,6 +18,8 @@ Flow-matching time is t = 1 / (1 + s).
              - 1)]^(2b) - c, sampled at t/T = 1, (N-1)/N, ..., 1/N
   vp_time    uniform in t^(1/rho) of the VP time t in [eps_s, 1] whose sigma(t) runs from s_max to s_min (the
              'time_uniform' schedule of diff-sampler, rho = 2 = DEIS's quadratic time steps; vp_time() gives the map)
+  flow_shift the grid of diffusers' flow-matching schedulers (use_flow_sigmas) with their time shift, SANA's released
+             grid with shift 3: sigma = 1 - t = shift u / (1 + (shift - 1) u), s = sigma / (1 - sigma)
   list       explicit noise levels (comma-separated or a JSON file), 0 appended if missing
 """
 import json
@@ -108,6 +110,21 @@ def hurault(N, c=0.006, beta=7.0, s_max=80.0):
     return _finish(np.sqrt(np.maximum(s2, 0.0)))
 
 
+def flow_shift_sigmas(N, shift=3.0, num_train_timesteps=1000):
+    """set_timesteps(N) of diffusers 0.35.2 with use_flow_sigmas, the same lines in DPMSolverMultistepScheduler and
+    UniPCMultistepScheduler: (sigma_0 > ... > sigma_{N-1} as float32, the integer timesteps given to the network).  The
+    timesteps are truncated, e.g. 899 at sigma = 0.8996."""
+    alphas = np.linspace(1, 1 / num_train_timesteps, N + 1)
+    sigmas = 1.0 - alphas
+    sigmas = np.flip(shift * sigmas / (1 + (shift - 1) * sigmas))[:-1].copy()
+    return sigmas.astype(np.float32), (sigmas * num_train_timesteps).astype(np.int64)
+
+
+def flow_shift(N, shift=3.0):
+    sig = flow_shift_sigmas(N, shift)[0].astype(np.float64)
+    return _finish(sig / (1.0 - sig))
+
+
 def from_list(spec):
     if os.path.isfile(spec):
         with open(spec) as f:
@@ -120,7 +137,7 @@ def from_list(spec):
 
 def make(spec, N, defaults=None, abar=None, end="zero"):
     """spec: 'edm', 'edm:rho=5', 'logsnr', 'uniform_t:t_min=1e-3', 'quad', 'cab_edm', 'hurault:c=0.006,beta=7',
-    'list:<levels or json file>'.  defaults: model defaults (s_min, s_max, rho, t_min) overridden by the spec.
+    'flow_shift:shift=3', 'list:<levels or json file>'.  defaults: model defaults (s_min, s_max, rho, t_min) overridden by the spec.
     end: 'zero' (s_N = 0) or 'smin' (N + 1 levels from s_max to s_min, no final 0; edm and logsnr only)."""
     kind, _, arg = spec.partition(":")
     if end not in ("zero", "smin"):
@@ -151,6 +168,8 @@ def make(spec, N, defaults=None, abar=None, end="zero"):
         return quad(N, abar, int(kw.get("t_max", 800)))
     if kind == "cab_edm":
         return cab_edm(N, kw.get("s_min", 0.002), kw.get("s_max", 80.0), kw.get("rho", 7.0))
+    if kind == "flow_shift":
+        return flow_shift(N, kw.get("shift", 3.0))
     if kind == "hurault":
         return hurault(N, kw.get("c", 0.006), kw.get("beta", 7.0), kw.get("s_max", 80.0))
     raise ValueError(f"unknown grid {spec}")

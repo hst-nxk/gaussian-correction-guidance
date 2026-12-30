@@ -323,6 +323,66 @@ def test_select_rho_extend_evaluates_only_new_candidates(tmp_path, monkeypatch):
     sr.main()                                             # nothing left to evaluate: the file stays as it is
     assert seen == [] and json.loads(out.read_text()) == res
 
+    class Interrupted(FakeSampler):
+        def sample(self, seeds):
+            if (self.m.nfe, self.m.gc_rank) == (10, 0.01):
+                raise KeyboardInterrupt
+            return super().sample(seeds)
+
+    argv[-1] = str(tmp_path / "new.json")                 # a selection that stops at its fifth candidate
+    monkeypatch.setattr(sr, "Sampler", Interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        sr.main()
+    assert not (tmp_path / "new.json").exists() and (tmp_path / "new.json.part").exists()
+    monkeypatch.setattr(sr, "Sampler", FakeSampler)
+    seen.clear()
+    sr.main()                                             # continues with the fifth
+    res = json.loads((tmp_path / "new.json").read_text())
+    assert seen == [(10, True, 0.01), (10, True, 0.3)] and not (tmp_path / "new.json.part").exists()
+    assert res["fid"] == {n: {"-1.0": 1.0, "0.01": 1.0, "0.3": 1.0} for n in ("5", "10")} and set(res["best"]) == {"5", "10"}
+    assert res["values"] == "-1,0.01,0.3"
+
+
+def test_self_samples_continue_after_an_interruption(tmp_path, monkeypatch):
+    """scripts/self_sample.py saves its progress every 20 batches, and the same command continues from there."""
+    import importlib.util
+    import os
+    import sys
+    import types
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    spec = importlib.util.spec_from_file_location("self_sample", os.path.join(root, "scripts", "self_sample.py"))
+    ss = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ss)
+    first, stop = [], [100]
+
+    class FakeSampler:
+        def __init__(self, *a):
+            pass
+
+        def sample(self, seeds):
+            if seeds[0] >= stop[0]:
+                raise KeyboardInterrupt
+            first.append(seeds[0])
+            s = torch.tensor(seeds)
+            return s[:, None].double() * torch.ones(2), s % 3, 1
+
+    model = types.SimpleNamespace(name="m", shape=(2,), num_classes=3)
+    monkeypatch.setattr(ss.cli, "load_from_args", lambda a, d: (model, None, None, None, None))
+    monkeypatch.setattr(ss, "Sampler", FakeSampler)
+    out = tmp_path / "x.pt"
+    monkeypatch.setattr(sys, "argv", ["self_sample.py", "--model", "x", "--solver", "dpmpp2m", "--nfe", "2",
+                                      "--per-class", "50", "--seed0", "0", "--batch", "2", "--out", str(out)])
+    with pytest.raises(KeyboardInterrupt):                # after 50 batches, 40 of them saved
+        ss.main()
+    assert not out.exists() and first[-1] == 98
+    first.clear()
+    stop[0] = 1000
+    ss.main()
+    res = torch.load(out, weights_only=False)
+    assert first == list(range(80, 150, 2)) and not (tmp_path / "x.pt.part").exists()
+    assert torch.equal(res["x"][:, 0], torch.arange(150.0)) and torch.equal(res["labels"], torch.arange(150) % 3)
+    assert res["shape"] == (2,) and res["seeds"] == (0, 149) and res["num_classes"] == 3
+
 
 def test_merge_sel_joins_candidates_and_sets_every_parameter(tmp_path):
     """scripts/merge_sel.py: AREX's rho = 7 selection (param arex_rho) and one over other time steps (grid_choice,

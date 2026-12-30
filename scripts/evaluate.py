@@ -43,7 +43,7 @@ def evaluate_run(run, ref, pr=True, k=3, device="cuda"):
     out = {"run": run, "model": parts[0]["model"], "tag": parts[0]["tag"], "nfe": parts[0]["nfe"], "n": len(seeds),
            "seed_min": int(seeds.min()), "seed_max": int(seeds.max()),
            "forwards_per_sample": float(np.mean([p["forwards_per_sample"] for p in parts]))}
-    for name, key in (("inception", "fid"), ("dinov2", "fd_dinov2")):
+    for name, key in (("inception", "fid"), ("inception-pt", "fid"), ("dinov2", "fd_dinov2")):
         if name in parts[0]["stats"] and name in ref:
             n, s1, s2 = metrics.merge_states([p["stats"][name] for p in parts])
             mu, sigma = metrics.mu_sigma(n, s1, s2)

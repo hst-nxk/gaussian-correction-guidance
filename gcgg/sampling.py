@@ -32,7 +32,8 @@ class Method:
     eta: float = 1.0                  # DDIM-eta
     prior: str = "model"              # 'model' or 'gauss' (start from the Gaussian model's exact marginal)
     teleport: float = 0.0             # > 0: exact Gaussian flow from s_max to this noise level, then the solver
-    center: str = "auto"              # auto | mean | class | cfg  (Gaussian surrogate / GG center per sample)
+    center: str = "auto"              # auto | mean | class | cfg  (Gaussian surrogate / GG center per sample), or
+                                      # alpha: AREX-C's center from the solver's own first evaluation (GC only)
     arex_scheme: str = "ab2"          # one | ab2 | ab3
     arex_rho: float = 0.2
     arex_center: str = "fixed"        # fixed (the centers above) | alpha (AREX-C)
@@ -43,6 +44,7 @@ class Method:
     deis_time: str = "auto"           # DEIS basis time: vp (tAB) | flow | s (rho-AB) | auto (vp on EDM models, flow on
                                       # flow-matching models, s otherwise)
     grid_end: str = "auto"            # auto (grid_spec) | zero | smin (ablation of the convention, EDM grids)
+    timesteps: str = "auto"           # network timesteps of SANA: auto | int | float (network_timesteps)
     sadrift_strength: float = 0.75   # SADrift (solver 'sadrift', SiT only): drift strength (0 = raw Heun)
     sadrift_ou: bool = False          # SADrift: the authors' optional calibrated OU variant
     final_mean: bool = False          # aDDIM / CAS: the last step uses the posterior mean D (plain DDIM) instead of
@@ -69,8 +71,12 @@ class Method:
             t += f"-s{self.sadrift_strength:g}" + ("-ou" if self.sadrift_ou else "")
         if self.solver in ("addim", "cas") and self.final_mean:
             t += "-fmean"
+        if self.timesteps != "auto":
+            t += f"-t{self.timesteps}"
         if self.gc:
             t += "+gcF" if self.gc_final else "+gc"
+            if self.center == "alpha":
+                t += "-C"
             if self.gc_s_min:
                 t += f"-smin{self.gc_s_min:g}"
             if self.gc_rank:
@@ -152,6 +158,34 @@ def build_grid(model, method):
     return schedules.make(spec, N, defaults, abar=getattr(model, "abar", None), end=end)
 
 
+def network_timesteps(model, method, sig):
+    """{noise level: timestep given to the network}, or None for the model's own map.  SanaPipeline truncates the
+    timesteps of its factory grid to integers.  Its schedulers (DPM-Solver++, UniPC) run with them here, alone and with
+    GC; the official AREX sampler calls the network with 1000 sigma.  --timesteps int | float overrides this."""
+    if not model.integer_timesteps or method.timesteps == "float":
+        return None
+    kind, _, arg = grid_spec(model, method)[0].partition(":")
+    if method.timesteps == "auto" and (method.solver == "arex" or kind != "flow_shift"):
+        return None
+    if kind != "flow_shift" or method.solver == "arex":
+        raise ValueError("integer timesteps are those of the flow_shift grid, at whose levels AREX does not evaluate")
+    shift = float(arg.partition("=")[2]) if arg else model.grid_defaults["shift"]
+    levels = [s for s in sig if s > 0.0]
+    return dict(zip(levels, schedules.flow_shift_sigmas(len(levels), shift)[1].tolist()))
+
+
+def center_from_first(den, gc, m1, alpha):
+    """den with a side effect on its first call: gc.c = m1 + alpha (D(y_0, s_0) - m1), AREX-C's center of every sample.
+    Every solver evaluates the network at (y_0, s_0) before it uses the center, so this costs no evaluation."""
+    def wrapped(y, s):
+        D = den(y, s)
+        if gc.c is None:
+            gc.c = m1 + alpha * (D - m1)
+        return D
+    wrapped.nfe_source = getattr(den, "nfe_source", den)
+    return wrapped
+
+
 def make_labels(model, seeds, rnd, mode="balanced"):
     if not model.num_classes:
         return None
@@ -163,7 +197,7 @@ def make_labels(model, seeds, rnd, mode="balanced"):
 
 
 def make_centers(G, labels, n, mode="auto", cfg_w=0.0):
-    if G is None:
+    if G is None or mode == "alpha":                         # alpha: set during sampling (center_from_first)
         return None
     if mode == "mean" or labels is None or G.class_means is None:
         if mode in ("class", "cfg") and (labels is None or G.class_means is None):
@@ -254,6 +288,14 @@ class Sampler:
                 raise ValueError("AREX-C needs alpha (scripts/measure_profile.py --fit-alpha)")
         if (method.gc or method.prior == "gauss" or method.teleport or method.solver in ("ge", "ge2m")) and G is None:
             raise ValueError("this method needs a Gaussian model (--stats)")
+        if method.center == "alpha":
+            if method.gc and alpha is None:
+                raise ValueError("--center alpha needs alpha (--profile of a file fitted with alpha)")
+            if (method.prior == "gauss" or method.teleport or method.solver in ("ge", "ge2m")
+                    or (method.solver == "arex" and method.arex_center != "alpha")
+                    or any(t.kind in ("gg", "mean") for t in method.terms)):
+                raise ValueError("--center alpha is known only after the first evaluation: GC and AREX-C only")
+        self.timesteps = network_timesteps(model, method, self.sig)
         self.xvar = addim_xvar_fn(method.addim_xvar)
         self.cfg_w = next((t.w for t in method.terms if t.kind == "cfg"), 0.0)
 
@@ -275,8 +317,9 @@ class Sampler:
     def sample(self, seeds, timer=None):
         model, m = self.model, self.m
         B = len(seeds)
+        model.timesteps = self.timesteps
         rnd = StackedRandomGenerator(model.device, seeds)
-        xi = rnd.randn([B, *model.shape], device=model.device).reshape(B, -1).to(torch.float64)
+        xi = model.noise(seeds, rnd).reshape(B, -1).to(torch.float64)
         labels = make_labels(model, seeds, rnd, self.labels_mode)
         centers = make_centers(self.G, labels, B, m.center, self.cfg_w)
         den = Guided(model, labels, m.terms, self.G, centers, self.gnet)
@@ -331,6 +374,8 @@ class Sampler:
                             first_step_var=m.cas_first_var)
             gc = solvers.GC(self.G, centers, final=m.gc_final, s_min=m.gc_s_min, rank=m.gc_rank, dirs=m.gc_dirs,
                             dirs_seed=m.gc_dirs_seed, history=m.gc_history) if m.gc else None
+            if gc is not None and m.center == "alpha":
+                den = center_from_first(den, gc, self.G.mean.to(torch.float64), self.alpha)
             y = solvers.run(m.solver, den, y, self.sig, gc=gc, **opts)
         nfe = (den.nfe_source if hasattr(den, "nfe_source") else den).nfe
         return y, labels, nfe

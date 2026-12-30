@@ -21,7 +21,7 @@ import numpy as np
 import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from gcgg import cli, metrics, utils  # noqa: E402
+from gcgg import cli, metrics, runner, utils  # noqa: E402
 from gcgg.sampling import Sampler  # noqa: E402
 
 
@@ -39,10 +39,13 @@ def main():
     p.add_argument("--sel-seeds", default="1000000-1009999")
     p.add_argument("--ref", required=True)
     p.add_argument("--inception", default="ckpt/inception-2015-12-05.pt")
+    p.add_argument("--detector", default="inception", choices=["inception", "inception-pt"],
+                   help="features of the FID (inception-pt: the SANA toolkit's, for SANA)")
     p.add_argument("--batch", type=int, default=250)
     p.add_argument("--out", required=True)
     p.add_argument("--extend", action="store_true",
-                   help="--out exists: evaluate only the candidates it lacks and select again over all of them")
+                   help="--out, or the .part file of an interrupted selection, exists: evaluate only the candidates it "
+                        "lacks and select again over all of them")
     a = p.parse_args()
     if a.param == "arex_rho":
         a.solver = "arex"
@@ -63,25 +66,28 @@ def main():
             return
     utils.setup_torch()
     device = utils.pick_device(0)
-    ref = torch.load(a.ref, map_location="cpu", weights_only=False)["inception"]
+    ref = torch.load(a.ref, map_location="cpu", weights_only=False)[a.detector]
     mu_r, sg_r = np.asarray(ref["mu"], np.float64), np.asarray(ref["sigma"], np.float64)
     seeds = utils.parse_range(a.sel_seeds)
     a.nfe = 1
     model, G, gnet, profile, alpha = cli.load_from_args(a, device)
-    inc = metrics.InceptionDetector(a.inception, device)
+    inc = metrics.InceptionDetector(a.inception, device) if a.detector == "inception" else \
+        runner.build_detectors(a.detector, a.inception, device)[0]
     res = {"param": a.param, "best": {}, "fid": {}, "n_sel": len(seeds), "solver": a.solver,
            "values": a.values or a.rhos, "nfes": a.nfes}
     part = a.out + ".part"      # progress; a.out itself appears only when every NFE is done, so that the
-    #                             protocols' "[ -f out ] || select" never reuses an interrupted selection
-    old = None
-    if a.extend and os.path.exists(a.out):
-        with open(a.out) as f:
+    #                             protocols' "[ -f out ] || select" never takes an interrupted selection for a
+    #                             finished one.  Only --extend continues from it.
+    prev = a.out if os.path.exists(a.out) else part
+    if a.extend and os.path.exists(prev):
+        with open(prev) as f:
             old = json.load(f)
         if old["param"] != a.param or old.get("n_sel") != len(seeds):
-            raise SystemExit(f"{a.out}: selected {old['param']} on {old.get('n_sel')} seeds, not {a.param} on "
+            raise SystemExit(f"{prev}: selected {old['param']} on {old.get('n_sel')} seeds, not {a.param} on "
                              f"{len(seeds)}")
         res["fid"] = old["fid"]
-        res["values"] = old.get("values", "") + " + " + res["values"]
+        if prev == a.out:
+            res["values"] = old.get("values", "") + " + " + res["values"]
     if a.param == "arex_rho":
         res["rho"], res["scheme"] = res["best"], a.arex_scheme
     for nfe in [int(v) for v in a.nfes.split(",")]:
@@ -107,6 +113,7 @@ def main():
                 mu, sg = metrics.mu_sigma(acc.n, acc.s1.cpu(), acc.s2.cpu())
                 fid = metrics.frechet_distance(mu, sg, mu_r, sg_r)
             res["fid"][str(nfe)][str(rho)] = fid
+            utils.save_json(res, part)
             utils.log(f"NFE {nfe} {a.param} {rho}: FID({len(seeds)}) {fid:.3f}")
         best = min(res["fid"][str(nfe)].items(), key=lambda kv: kv[1])[0]
         res["best"][str(nfe)] = float(best) if len(params) == 1 else [float(v) for v in best.split(",")]
