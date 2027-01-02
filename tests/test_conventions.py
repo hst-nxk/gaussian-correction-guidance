@@ -79,6 +79,25 @@ def test_grid_choice_for_noise_injecting_baselines():
     assert logsnr[-1] == pytest.approx(0.002) and logsnr != edm
 
 
+def test_grid_choices_of_the_ddim_paper():
+    """Choices 3 and 4: quadratic and linear steps in VP time (tau_i = c i^2 and c i), from 80 to 0.002."""
+    import argparse
+    from gcgg import cli
+    p = argparse.ArgumentParser()
+    cli.add_gauss_args(p)
+    cli.add_method_args(p)
+    a = p.parse_args(["--solver", "ddim", "--nfe", "10"])
+    _, _, time_of = schedules.vp_time(0.002, 80.0)
+    for v, power in ((3, 0.5), (4, 1.0)):
+        cli.set_option(a, "grid_choice", v)
+        sig = build_grid(EDMLike("cpu"), cli.method_from_args(a))
+        t = np.array([float(time_of(s)) for s in sig]) ** power
+        assert len(sig) == 11 and sig[0] == pytest.approx(80.0) and sig[-1] == pytest.approx(0.002)
+        assert np.allclose(np.diff(t), np.diff(t).mean(), rtol=1e-6)
+        if v == 3:                                        # DEIS's default steps
+            assert sig == build_grid(EDMLike("cpu"), Method(solver="deis", nfe=10))
+
+
 def test_cab_and_explicit_grids_keep_their_end():
     assert grid_spec(EDMLike("cpu"), Method(solver="cab", nfe=5, grid="cab_edm")) == ("cab_edm", "zero")
     assert grid_spec(EDMLike("cpu"), Method(solver="dpmpp2m", nfe=5, grid="hurault:c=0.01,beta=5")) == \
@@ -437,6 +456,40 @@ def test_merge_sel_joins_candidates_and_sets_every_parameter(tmp_path):
         m = cli.method_from_args(a)
         assert m.gc is gc and m.variant == ("bh1" if gc else "bh2") and m.gc_rank == (0.03 if gc else 0.0)
         assert build_grid(EDMLike("cpu"), m)[-1] == pytest.approx(0.0 if gc else 0.002)
+
+
+def test_steps_report_finds_runs_by_their_settings(tmp_path):
+    """scripts/steps_report.py: the selected settings of a solver alone, with full GC and with GC-R are looked up by
+    the method tag that sample.py writes; the row with the most seed sets is used, and missing runs are marked."""
+    import importlib.util
+    import json
+    import os
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    spec = importlib.util.spec_from_file_location("steps_report", os.path.join(root, "scripts", "steps_report.py"))
+    sr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sr)
+    fid = {"0,-1": 50.0, "0,0": 90.0, "2,-1": 40.0, "2,0.1": 24.0, "2,0": 20.0, "3,-1": 35.0, "3,0": 30.0}
+    base = {"param": "grid_choice,gc_rank", "n_sel": 4, "solver": "ddim", "values": ""}
+    p = str(tmp_path / "cifar10_uvp")
+    for name, best in (("", [2.0, 0.0]), ("_alone", [3.0, -1.0]), ("_full", [2.0, 0.0])):
+        with open(f"{p}_steps_ddim{name}.json", "w") as f:
+            json.dump(dict(base, best={"5": best}, fid={"5": fid}), f)
+    with open(p + "_gcrank_ddim.json", "w") as f:
+        json.dump({"param": "gc_rank", "n_sel": 4, "best": {"5": -1.0}, "fid": {"5": {"-1.0": 50.0, "0.0": 90.0}}}, f)
+    model = sr.MODELS["uvp"]
+    flow = "uniform_t_t_min0.012345679012345678"
+    rows = [("ddim_nfe5", 1, 9.0), ("ddim+gc_nfe5", 1, 19.0), (f"ddim+gc+{flow}_nfe5", 1, 4.0),
+            (f"ddim+gc+{flow}_nfe5", 3, 4.1)]
+    with open(tmp_path / "r.csv", "w") as f:
+        f.write("model,tag,seeds,fid\n" + "".join(f"{model},{t},{k},{v}\n" for t, k, v in rows))
+    runs = sr.best_runs(str(tmp_path / "r.csv"))
+    assert sr.cells(runs, p, model, "ddim", 5) == [
+        "9.00", "19.00", "9.00 (R/d = 0)", "-- (quadratic)", "4.10 (flow time)", "4.10 (flow time, R/d = 1)"]
+    assert sr.cells(runs, p, model, "ddim", 6)[2:] == ["--"] * 4
+    head, table = sr.held_out(p + "_steps_ddim.json", [5])
+    assert head == ["NFE", "steps", "no GC", "R/d = 0.1", "R/d = 1"]
+    assert table == [["5", "default", "50.0", "--", "90.0"], ["5", "flow time", "40.0", "24.0", "20.0*"],
+                     ["5", "quadratic", "35.0", "--", "30.0"]]
 
 
 def test_seed_gcsmin_matches_select_rho_keys(tmp_path, monkeypatch):

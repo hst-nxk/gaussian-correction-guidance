@@ -132,6 +132,11 @@ bash protocol/64_baseline_settings.sh
 # AB3, at 4 to 10 NFE.  Needs download_checkpoints.sh sana (12.6 GB); starts with a check against the released pipeline
 # and a rehearsal on small numbers; estimated 2.5 to 3 days (results/sana_<TAG>.md, results/sana_vs_published_<TAG>.md)
 bash protocol/65_sana.sh
+# DDIM on the EDM models of CIFAR-10, where GC raises its FID on the default steps: the steps are selected on the
+# held-out seeds among five kinds (rho = 7, logSNR, flow time, and the quadratic and linear steps of the DDIM paper),
+# for DDIM alone, with GC-R and with full GC; full GC with the other solvers also runs on its own selected steps.  After
+# 64; about 11 h (results/ddim_steps_<TAG>.md: every solver alone, with GC and with GC-R, default and selected steps)
+bash protocol/66_ddim_steps.sh
 ```
 
 Settings (environment variables, see `protocol/lib.sh`): `NFES` (main budgets, default `4 5 6 8 10`), `NFES_HIGH`
@@ -202,7 +207,8 @@ python scripts/collect_results.py runs/full/cifar10 --csv results/cifar10.csv
   `denoise_to_zero=False`). DPM-Solver++ and UniPC use uniform logSNR steps, DEIS quadratic steps in VP time
   (diff-sampler's `time_uniform`, rho = 2), the other solvers EDM's rho = 7. AREX has no published EDM setting and
   also runs on rho = 7. `protocol/64_baseline_settings.sh` selects the time steps on held-out seeds, for AREX and for
-  the multistep solvers alone and with GC-R.
+  the multistep solvers alone and with GC-R, and `protocol/66_ddim_steps.sh` for DDIM, where the quadratic and linear
+  steps of the DDIM paper (App. D.2, in VP time) join the candidates.
   Heun follows the Heun baseline of the DPM-Solver-v3 code: an even budget 2N is N Heun steps to 0.002, an odd
   budget 2N + 1 adds EDM's Euler step to 0. CAB keeps its official grid. Flow-matching models use uniform t from
   1e-3 to 1 (the step to t = 1 is part of the solver). lower_order_final as in those codes: first order at the last

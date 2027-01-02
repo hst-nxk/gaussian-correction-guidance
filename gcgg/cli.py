@@ -10,9 +10,12 @@ from .models import load_model
 from .sampling import Method
 
 
-# grids selectable by number (aDDIM, CAS and AREX on EDM models): the solver's default, uniform logSNR, and the flow grid
-# sigma = (1 - t) / t uniform in t from 1 / (1 + 80) to 1, whose last step goes from about 0.25 to 0 (EDM's s_max = 80)
-GRID_CHOICES = {0: "", 1: "logsnr", 2: "uniform_t:t_min=0.012345679012345678"}
+# grids selectable by number on EDM models: 0 the solver's default, 1 uniform logSNR, 2 the flow grid
+# sigma = (1 - t) / t uniform in t from 1 / (1 + 80) to 1, whose last step goes from about 0.25 to 0 (EDM's s_max = 80),
+# and the two choices of the DDIM paper (Song et al. 2021, App. D.2) in VP time: 3 quadratic (used there on CIFAR-10)
+# and 4 linear (used there on the other datasets)
+GRID_CHOICES = {0: "", 1: "logsnr", 2: "uniform_t:t_min=0.012345679012345678", 3: "vp_time:vp_rho=2",
+                4: "vp_time:vp_rho=1"}
 
 
 def add_model_args(p):
